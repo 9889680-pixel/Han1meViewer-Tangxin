@@ -70,15 +70,6 @@ enum DownloadFileStore {
         try? data.write(to: resumeDataURL(videoCode: videoCode, quality: quality), options: .atomic)
     }
 
-    static func removeFiles(videoCode: String, quality: String) {
-        let urls = [
-            videoURL(videoCode: videoCode, quality: quality),
-            resumeDataURL(videoCode: videoCode, quality: quality),
-            coverURL(videoCode: videoCode, quality: quality),
-        ]
-        urls.forEach { try? FileManager.default.removeItem(at: $0) }
-    }
-
     // MARK: - HLS offline assets
 
     private static let hlsPathsDefaultsKey = "han1me.tangxin.hls.assetPaths.v1"
@@ -105,7 +96,7 @@ enum DownloadFileStore {
         let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
         let fullPath = location.resolvingSymlinksInPath().path
         let stored: String
-        if fullPath.hasPrefix(home) {
+        if fullPath.hasPrefix(home + "/") {
             stored = String(fullPath.dropFirst(home.count))
         } else {
             stored = fullPath
@@ -137,6 +128,15 @@ enum DownloadFileStore {
         guard let url = storedHLSAssetURL(videoCode: videoCode, quality: quality),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
+    }
+
+    /// 当前已记录的 HLS 离线资源路径，供缓存清理时保护，避免把已下载视频当缓存删掉。
+    static func recordedHLSAssetURLs() -> [URL] {
+        hlsPathMap().keys.compactMap { key in
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return nil }
+            return hlsAssetURL(videoCode: parts[0], quality: parts[1])
+        }
     }
 
     static func removeHLSAsset(videoCode: String, quality: String) {

@@ -30,6 +30,8 @@ enum CacheStorage {
         ImagePipeline.shared.cache.removeAll()
         DataLoader.sharedUrlCache.removeAllCachedResponses()
         URLCache.shared.removeAllCachedResponses()
+        let protectedHLSAssets = DownloadFileStore.recordedHLSAssetURLs()
+            .map { $0.resolvingSymlinksInPath().path }
 
         // Preserve directories owned by live URLCache / WebKit / Nuke SQLite
         // handles; their entries are already cleared through their APIs above.
@@ -52,6 +54,11 @@ enum CacheStorage {
 
             contents.forEach { itemURL in
                 guard !preservedNames.contains(itemURL.lastPathComponent) else { return }
+                let itemPath = itemURL.resolvingSymlinksInPath().path
+                let protectsDownload = protectedHLSAssets.contains { assetPath in
+                    assetPath == itemPath || assetPath.hasPrefix(itemPath + "/")
+                }
+                guard !protectsDownload else { return }
                 try? FileManager.default.removeItem(at: itemURL)
             }
         }

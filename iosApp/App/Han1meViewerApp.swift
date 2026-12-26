@@ -46,11 +46,6 @@ struct Han1meViewerApp: App {
                     DownloadManager.shared.configure(environment: sharedEnvironment)
                     AppLogger.log("app launched ios=\(UIDevice.current.systemVersion)")
                 }
-                .onReceive(NotificationCenter.default.publisher(for: SearchNavigationCenter.requestNotification)) { notification in
-                    if let keyword = notification.userInfo?[SearchNavigationCenter.keywordKey] as? String {
-                        openSearch(keyword: keyword)
-                    }
-                }
                 .onOpenURL { url in
                     handleDeepLink(url)
                 }

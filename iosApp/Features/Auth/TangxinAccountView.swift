@@ -15,7 +15,7 @@ struct TangxinAccountView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("账号登录")
+        .navigationTitle("账号")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

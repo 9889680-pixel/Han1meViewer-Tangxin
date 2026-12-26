@@ -43,11 +43,7 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
                     }
                     let keyword = item.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !keyword.isEmpty else { return nil }
-                    return SearchHistoryRow(
-                        keyword: keyword,
-                        filterSummary: item.filterSummary,
-                        filterData: item.filterData
-                    )
+                    return SearchHistoryRow(keyword: keyword)
                 }
             }.value
             guard !Task.isCancelled, let self else { return }
@@ -70,10 +66,6 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         currentRecordHistory = false
         currentSearchScope = .videos
         resetPaginationToIdle()
-    }
-
-    func restoreFromHistory(_ item: SearchHistoryRow) {
-        search(keyword: item.keyword)
     }
 
     func search(keyword: String, recordHistory: Bool = true) {
@@ -132,8 +124,6 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
 
 struct SearchHistoryRow: Identifiable, Hashable {
     let keyword: String
-    let filterSummary: String
-    let filterData: String
 
     var id: String { keyword }
 
