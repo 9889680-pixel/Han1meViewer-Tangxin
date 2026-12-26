@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// 启动封面：模仿糖心网站打开时的加载页，展示品牌 Logo 与加载进度。
 struct SplashScreenView: View {
@@ -86,5 +87,21 @@ struct SplashScreenView: View {
                 appeared = true
             }
         }
+    }
+}
+
+
+/// Tracks first-screen readiness so the launch cover stays up until the home
+/// feed has either loaded or failed, instead of flashing the blank loading UI.
+@MainActor
+final class AppLaunchState: ObservableObject {
+    static let shared = AppLaunchState()
+    @Published private(set) var isHomeReady = false
+
+    private init() {}
+
+    func markHomeReady() {
+        guard !isHomeReady else { return }
+        isHomeReady = true
     }
 }

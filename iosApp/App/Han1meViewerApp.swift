@@ -15,6 +15,7 @@ struct Han1meViewerApp: App {
     @StateObject private var navigationModel = AppNavigationModel()
     @State private var deepLinkedVideo: DeepLinkedVideo?
     @State private var isShowingSplash = true
+    @StateObject private var launchState = AppLaunchState.shared
 
     init() {
         CrashReporter.install()
@@ -70,12 +71,26 @@ struct Han1meViewerApp: App {
                 }
             }
             .task {
-                guard isShowingSplash else { return }
-                try? await Task.sleep(nanoseconds: 1_550_000_000)
-                withAnimation(.easeOut(duration: 0.45)) {
-                    isShowingSplash = false
-                }
+                await hideSplashWhenReady()
             }
+        }
+    }
+
+    private func hideSplashWhenReady() async {
+        guard isShowingSplash else { return }
+        let started = Date()
+        let minimumDuration: TimeInterval = 1.4
+        let maximumWait: TimeInterval = 10
+        while !launchState.isHomeReady && Date().timeIntervalSince(started) < maximumWait {
+            if Task.isCancelled { return }
+            try? await Task.sleep(nanoseconds: 80_000_000)
+        }
+        let remaining = minimumDuration - Date().timeIntervalSince(started)
+        if remaining > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
+        withAnimation(.easeOut(duration: 0.45)) {
+            isShowingSplash = false
         }
     }
 

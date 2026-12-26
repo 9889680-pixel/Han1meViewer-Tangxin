@@ -4,6 +4,7 @@ import Han1meShared
 struct HomeView: View {
     @StateObject private var viewModel: HomeViewModel
     @StateObject private var titleState = HomeScrollTitleState()
+    @ObservedObject private var launchState = AppLaunchState.shared
     private let videoFeature: VideoFeature
     private let commentFeature: CommentFeature
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -62,6 +63,14 @@ struct HomeView: View {
                 .task {
                     viewModel.loadIfNeeded()
                 }
+                .onReceive(viewModel.$state) { state in
+                    switch state {
+                    case .loaded, .failed:
+                        launchState.markHomeReady()
+                    case .idle, .loading:
+                        break
+                    }
+                }
                 .refreshable {
                     await viewModel.refresh()
                 }
@@ -77,8 +86,7 @@ struct HomeView: View {
     private var content: some View {
         switch viewModel.state {
         case .idle, .loading:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HomeBrandLoadingView()
         case .failed(let message, let isIPBlocked):
             GeometryReader { proxy in
                 ScrollView {
@@ -197,6 +205,37 @@ struct HomeView: View {
         return false
     }
 
+}
+
+private struct HomeBrandLoadingView: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.07, green: 0.03, blue: 0.15),
+                    Color(red: 0.19, green: 0.04, blue: 0.22),
+                    Color(red: 0.26, green: 0.04, blue: 0.13)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                Image("BrandLogo")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 76, height: 76)
+                    .shadow(color: .black.opacity(0.3), radius: 16, x: 0, y: 8)
+                ProgressView()
+                    .tint(.white.opacity(0.85))
+                Text("正在加载首页…")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 private enum HomeRoute: Hashable {
