@@ -29,9 +29,38 @@ workflows:
       - name: Install Metal toolchain
         script: |
           set -euo pipefail
-          # Xcode 26 的 mac_mini_m2 镜像默认没有 Metal 工具链，KSPlayer 的着色器需要它
-          if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
-            xcodebuild -downloadComponent MetalToolchain
+          metal_ok() { xcrun -sdk iphoneos metal --version >/dev/null 2>&1; }
+          if metal_ok; then
+            echo "Metal toolchain already installed"
+            exit 0
+          fi
+          # Xcode 26 的 mac_mini_m2 镜像默认没有 Metal 工具链，KSPlayer 的 Shaders.metal 需要它
+          for attempt in 1 2 3; do
+            if xcodebuild -downloadComponent MetalToolchain; then
+              break
+            fi
+            if [ "$attempt" = "3" ]; then
+              echo "MetalToolchain download failed"
+              exit 1
+            fi
+            sleep 15
+          done
+          # 下载返回时组件可能还没挂载/注册，xcrun 还会缓存之前的查找失败：清缓存并轮询等待
+          ok=0
+          for i in $(seq 1 40); do
+            xcrun --kill-cache >/dev/null 2>&1 || true
+            if metal_ok; then
+              ok=1
+              break
+            fi
+            echo "waiting for Metal toolchain to register (attempt $i/40)..."
+            sleep 3
+          done
+          xcrun --kill-cache >/dev/null 2>&1 || true
+          if [ "$ok" != "1" ]; then
+            xcodebuild -showComponent MetalToolchain || true
+            echo "Metal toolchain still missing"
+            exit 1
           fi
           xcrun -sdk iphoneos metal --version
       - name: Build unsigned IPA
