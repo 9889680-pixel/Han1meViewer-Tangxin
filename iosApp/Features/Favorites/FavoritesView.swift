@@ -1,4 +1,5 @@
 import SwiftUI
+import Han1meShared
 
 /// 底栏「收藏」Tab 根页面：全部读取本地收藏（LocalFavoritesStore）
 struct FavoritesTabView: View {
