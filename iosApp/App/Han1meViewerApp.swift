@@ -73,6 +73,8 @@ struct Han1meViewerApp: App {
         config.imageCache = imageCache
         config.isDecompressionEnabled = true
         config.isTaskCoalescingEnabled = true
+        // 糖心封面 .bnc 为 AES-ECB 加密图，在 DataLoader 层解密后再解码
+        config.dataLoader = TangxinImageDataLoader()
         ImagePipeline.shared = ImagePipeline(configuration: config)
     }
 

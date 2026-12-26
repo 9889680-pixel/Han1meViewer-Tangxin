@@ -1,0 +1,300 @@
+package com.yenaly.han1meviewer.shared.tangxin
+
+import com.yenaly.han1meviewer.shared.model.DomainError
+import com.yenaly.han1meviewer.shared.model.DomainException
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.isSuccess
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.random.Random
+
+/** 糖心Vlog App 接口常量（与验证可用的 TangxinPlayer 客户端一致） */
+internal object TangxinConfig {
+    /** 站点域名（线路），失败自动轮换 */
+    val apiHosts: List<String> = listOf(
+        "api.0yhxyky2v099lb9.com",
+        "w5r.ogrj4sml9o.com",
+        "voi.w9xntvyv4y.com",
+        "vtd.mjjvv8hckz.com",
+        "2uo.37qq1vajex.com",
+        "jnd.hkcch70le4.com",
+        "k0f.55txli9922.com",
+    )
+    const val SIGN_HOST = "api.0yhxyky2v099lb9.com"
+    const val SIGN_SALT = "2DCiXDoNmuQrJjxktdLPy5cXcVhoC5pw"
+    const val SESSION_ID = "2bd557a935cc4f889d4a13c689d5051f"
+    const val DEVICE_ID = "4310ced81499c24b"
+    const val API_KEY = "45f6af497734161d"
+    const val DART_UA = "Dart/3.12 (dart:io)"
+    const val APP_VERSION = "4.79.0"
+    const val FINGERPRINT = "45f96859303705101251d93fe9d3adc59bf7d6d768be80860e8695cc40cbb983"
+
+    /** 内置 token（box splash 取到的 txvlog token），打开即可用 */
+    const val BAKED_TOKEN = "U_c39087751e799e67077ebd11f17040af_87185097"
+
+    /** splash 取 token 的线路 */
+    val splashHosts: List<String> = listOf(
+        "http://38.46.10.6:6868/",
+        "http://122.10.20.249:6868/",
+        "http://168.76.70.26:6868/",
+        "http://198.44.248.101:6868/",
+        "http://202.95.22.200:6868/",
+    )
+    const val SPLASH_SALT = "1f2b2cd0f9503f960c2ad3f0194b4175"
+    const val SPLASH_AES_KEY = "8992d27bceae2962"
+    const val SPLASH_AES_IV = "62233532ac9029c6"
+}
+
+internal fun txNowMillis(): Long = Clock.System.now().toEpochMilliseconds()
+
+@OptIn(ExperimentalEncodingApi::class)
+internal fun txBase64Decode(s: String): ByteArray = Base64.decode(s.trim())
+
+internal fun txRandomBytes(n: Int): ByteArray = ByteArray(n) { Random.nextInt(256).toByte() }
+
+internal fun txHex(bytes: ByteArray): String {
+    val digits = "0123456789abcdef"
+    val sb = StringBuilder(bytes.size * 2)
+    for (b in bytes) {
+        val v = b.toInt() and 0xff
+        sb.append(digits[v shr 4])
+        sb.append(digits[v and 0x0f])
+    }
+    return sb.toString()
+}
+
+internal fun txHexToBytes(hex: String): ByteArray {
+    val out = ByteArray(hex.length / 2)
+    for (i in out.indices) {
+        out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+    }
+    return out
+}
+
+internal fun txUuid(): String {
+    val b = txRandomBytes(16)
+    b[6] = ((b[6].toInt() and 0x0f) or 0x40).toByte()
+    b[8] = ((b[8].toInt() and 0x3f) or 0x80).toByte()
+    val h = txHex(b)
+    return h.substring(0, 8) + "-" + h.substring(8, 12) + "-" + h.substring(12, 16) + "-" +
+        h.substring(16, 20) + "-" + h.substring(20)
+}
+
+/**
+ * 糖心 token 管理：内置一个 token，失效（接口 2002 未登录）时自动从 box splash 重新获取。
+ */
+internal class TangxinSession(private val client: HttpClient) {
+    private val mutex = Mutex()
+    private var current: String = TangxinConfig.BAKED_TOKEN
+
+    val token: String get() = current
+
+    suspend fun refresh(): String? = mutex.withLock {
+        for (base in TangxinConfig.splashHosts) {
+            try {
+                val fresh = fetchFromSplash(base)
+                if (fresh.isNotEmpty()) {
+                    current = fresh
+                    return fresh
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // 试下一条线路
+            }
+        }
+        null
+    }
+
+    private suspend fun fetchFromSplash(base: String): String {
+        val time = txNowMillis()
+        val uuid = txMd5Hex("/box/api/splash" + time + TangxinConfig.SPLASH_SALT)
+        val resp = client.get(base + "box/api/splash") {
+            header("time", time.toString())
+            header("uuid", uuid)
+            header("token", "")
+            header(HttpHeaders.UserAgent, "okhttp/4.9.3")
+        }
+        if (!resp.status.isSuccess()) {
+            throw DomainException(DomainError.Network("splash HTTP " + resp.status.value, resp.status.value))
+        }
+        var text = resp.bodyAsText().trim()
+        try {
+            val el = Json.parseToJsonElement(text)
+            text = when (el) {
+                is JsonPrimitive -> el.content
+                is JsonObject -> (el["data"] as? JsonPrimitive)?.content ?: text
+                else -> text
+            }
+        } catch (_: Throwable) {
+        }
+        val cipher = txBase64Decode(text)
+        val plain = txAesCbcDecrypt(
+            TangxinConfig.SPLASH_AES_KEY.encodeToByteArray(),
+            TangxinConfig.SPLASH_AES_IV.encodeToByteArray(),
+            cipher,
+        )
+        val json = Json.parseToJsonElement(txGunzip(plain).decodeToString())
+        val list = (json as? JsonObject)?.get("data")?.let { (it as? JsonObject)?.get("token") } as? JsonArray
+            ?: return ""
+        for (el in list) {
+            val o = el as? JsonObject ?: continue
+            val name = (o["name"] as? JsonPrimitive)?.content ?: continue
+            val tok = (o["token"] as? JsonPrimitive)?.content ?: continue
+            if (name.contains("txvlog") && tok.isNotBlank()) return tok.trim()
+        }
+        return ""
+    }
+}
+
+/**
+ * 糖心 App 接口客户端（txapi）：
+ *  请求体 = IV(16) + AES-256-CBC-PKCS7(gzip(JSON {token, deviceId, data}))
+ *  key = HMAC-SHA256("45f6af497734161d", hex(requestId))
+ *  sign = md5(SALT|sessionId|requestId|time|host/txapi/path) + "_" + time
+ */
+internal class TangxinApi(private val session: TangxinSession, private val client: HttpClient) {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    suspend fun post(path: String, data: JsonElement?): JsonObject {
+        var refreshed = false
+        while (true) {
+            val result = postOnce(path, data)
+            val status = result["status"]?.let { (it as? JsonPrimitive)?.content } ?: ""
+            if (status == "y") return result
+            val code = (result["errorCode"] as? JsonPrimitive)?.intOrNull
+                ?: (result["errorCode"] as? JsonPrimitive)?.content?.toIntOrNull()
+                ?: 0
+            val message = (result["error"] as? JsonPrimitive)?.content
+                ?: (result["msg"] as? JsonPrimitive)?.content
+                ?: (result["message"] as? JsonPrimitive)?.content
+                ?: "接口错误"
+            if (code == 2002 && !refreshed) {
+                refreshed = true
+                val fresh = session.refresh()
+                if (fresh != null) continue
+            }
+            if (code == 2002) throw DomainException(DomainError.Auth(message))
+            throw DomainException(DomainError.Unknown(message))
+        }
+    }
+
+    private suspend fun postOnce(path: String, data: JsonElement?): JsonObject {
+        val bodyJson = buildJsonObject {
+            put("token", JsonPrimitive(session.token))
+            put("deviceId", JsonPrimitive(TangxinConfig.DEVICE_ID))
+            put("data", data ?: JsonNull)
+        }.toString()
+        val gz = txGzip(bodyJson.encodeToByteArray())
+        val requestId = txUuid()
+        val time = txNowMillis()
+        val key = txHmacSha256(
+            TangxinConfig.API_KEY.encodeToByteArray(),
+            txHexToBytes(requestId.replace("-", "")),
+        )
+        val iv = txRandomBytes(16)
+        val cipher = txAesCbcEncrypt(key, iv, gz)
+        val body = iv + cipher
+        val sign = txMd5Hex(
+            TangxinConfig.SIGN_SALT + "|" + TangxinConfig.SESSION_ID + "|" + requestId + "|" + time + "|" +
+                TangxinConfig.SIGN_HOST + "/txapi/" + path
+        ) + "_" + time
+
+        var lastError: Throwable? = null
+        for (host in TangxinConfig.apiHosts) {
+            val url = "https://" + host + "/txapi/" + path
+            try {
+                val resp = client.post(url) {
+                    header("time", time.toString())
+                    header("uuid", requestId)
+                    header("systemname", "Android")
+                    header("devicebrand", "nubia")
+                    header("systemversion", "9")
+                    header("devicefingerprint", TangxinConfig.FINGERPRINT)
+                    header("devicetype", "android")
+                    header("version", TangxinConfig.APP_VERSION)
+                    header("fpversion", "3.0.0")
+                    header("sdkversion", "1.4.8")
+                    header("devicemodel", "NX729J")
+                    header("requestid", requestId)
+                    header("sessionid", TangxinConfig.SESSION_ID)
+                    header("sign", sign)
+                    header(HttpHeaders.ContentType, "application/json; charset=utf-8")
+                    header(HttpHeaders.UserAgent, TangxinConfig.DART_UA)
+                    setBody(body)
+                }
+                val code = resp.status.value
+                if (code == 404 || code == 502 || code == 503) {
+                    lastError = DomainException(DomainError.Network("线路 HTTP " + code, code))
+                    continue
+                }
+                if (!resp.status.isSuccess()) {
+                    lastError = DomainException(DomainError.Network("HTTP " + code, code))
+                    continue
+                }
+                val raw = resp.body<ByteArray>()
+                return decryptResponse(raw, key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DomainException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+            }
+        }
+        throw (lastError as? DomainException)
+            ?: DomainException(DomainError.Network("无法连接糖心接口：" + (lastError?.message ?: "未知错误")))
+    }
+
+    private fun decryptResponse(raw: ByteArray, key: ByteArray): JsonObject {
+        if (raw.size <= 16) throw DomainException(DomainError.Parse("响应过短"))
+        val iv = raw.copyOfRange(0, 16)
+        val ct = raw.copyOfRange(16, raw.size)
+        val plain = try {
+            txGunzip(txAesCbcDecrypt(key, iv, ct))
+        } catch (e: Throwable) {
+            throw DomainException(DomainError.Parse("响应解密失败：" + (e.message ?: "")))
+        }
+        val text = plain.decodeToString()
+        return try {
+            json.parseToJsonElement(text).jsonObject
+        } catch (e: Throwable) {
+            throw DomainException(DomainError.Parse("响应解析失败"))
+        }
+    }
+}
+
+/** 创建糖心后端统一使用的 Ktor 客户端 + 会话 + 接口 */
+internal class TangxinBackend {
+    val client: HttpClient = HttpClient {
+        install(HttpTimeout) {
+            requestTimeoutMillis = 25_000
+            connectTimeoutMillis = 10_000
+            socketTimeoutMillis = 25_000
+        }
+    }
+    val session = TangxinSession(client)
+    val api = TangxinApi(session, client)
+}

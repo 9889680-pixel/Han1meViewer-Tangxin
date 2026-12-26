@@ -1,5 +1,22 @@
 package com.yenaly.han1meviewer.shared.app
 
+import com.yenaly.han1meviewer.shared.repository.CommentRepository
+import com.yenaly.han1meviewer.shared.repository.FollowingRepository
+import com.yenaly.han1meviewer.shared.repository.HomeRepository
+import com.yenaly.han1meviewer.shared.repository.OnlineWatchHistoryRepository
+import com.yenaly.han1meviewer.shared.repository.SearchRepository
+import com.yenaly.han1meviewer.shared.repository.UserPlaylistRepository
+import com.yenaly.han1meviewer.shared.repository.UserVideoListRepository
+import com.yenaly.han1meviewer.shared.repository.VideoRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinBackend
+import com.yenaly.han1meviewer.shared.tangxin.TangxinCommentRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinEmptyFollowingRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinEmptyOnlineWatchHistoryRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinEmptyUserPlaylistRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinEmptyUserVideoListRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinHomeRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinSearchRepository
+import com.yenaly.han1meviewer.shared.tangxin.TangxinVideoRepository
 import com.yenaly.han1meviewer.shared.auth.CloudflareFeature
 import com.yenaly.han1meviewer.shared.auth.WebLoginFeature
 import com.yenaly.han1meviewer.shared.comment.CommentFeature
@@ -55,46 +72,16 @@ class SharedAppEnvironment(
     private val downloadStore = DownloadStore(database)
     private val searchHistoryStore = SearchHistoryStore(database)
     private val videoLanguageProvider: () -> String = { preferencesStore.videoLanguage.get() }
-    private val sharedCookieBridge = KtorCookieBridge(sessionStore, videoLanguageProvider)
-    private val httpClient = createHan1meHttpClient(
-        saveCookies = sharedCookieBridge::saveResponseCookies,
-    )
-    private val siteParser = KsoupHtmlParser(baseUrl, preferencesStore.useBackupMediaCdn::get)
-    private val homeParser = if (homeUrl == baseUrl) siteParser else {
-        KsoupHtmlParser(homeUrl, preferencesStore.useBackupMediaCdn::get)
-    }
-    private val homeRepository = KtorHomeRepository(
-        sessionStore, baseUrl = homeUrl, client = httpClient,
-        parser = homeParser, videoLanguageProvider = videoLanguageProvider,
-    )
-    private val followingRepository = KtorFollowingRepository(
-        sessionStore, baseUrl = baseUrl, client = httpClient,
-        parser = siteParser, videoLanguageProvider = videoLanguageProvider,
-    )
-    private val searchRepository = KtorSearchRepository(
-        sessionStore, baseUrl = baseUrl, client = httpClient,
-        parser = siteParser, videoLanguageProvider = videoLanguageProvider,
-    )
-    private val videoRepository = KtorVideoRepository(
-        sessionStore, baseUrl = baseUrl, client = httpClient,
-        parser = siteParser, videoLanguageProvider = videoLanguageProvider,
-    )
-    private val commentRepository = KtorCommentRepository(
-        sessionStore, baseUrl = baseUrl, client = httpClient,
-        parser = siteParser, videoLanguageProvider = videoLanguageProvider,
-    )
-    private val userVideoListRepository = KtorUserVideoListRepository(
-        sessionStore, baseUrl = baseUrl, client = httpClient,
-        parser = siteParser, videoLanguageProvider = videoLanguageProvider,
-    )
-    private val userPlaylistRepository = KtorUserPlaylistRepository(
-        sessionStore, baseUrl = baseUrl, client = httpClient,
-        parser = siteParser, videoLanguageProvider = videoLanguageProvider,
-    )
-    private val onlineWatchHistoryRepository = KtorOnlineWatchHistoryRepository(
-        sessionStore, baseUrl = baseUrl, client = httpClient,
-        parser = siteParser, videoLanguageProvider = videoLanguageProvider,
-    )
+    // 糖心Vlog 后端：原 Han1meViewer 的 HTML 解析/接口全部替换为糖心 App 接口（txapi 加密协议）
+    private val tangxinBackend = TangxinBackend()
+    private val homeRepository: HomeRepository = TangxinHomeRepository(tangxinBackend.api)
+    private val followingRepository: FollowingRepository = TangxinEmptyFollowingRepository()
+    private val searchRepository: SearchRepository = TangxinSearchRepository(tangxinBackend.api)
+    private val videoRepository: VideoRepository = TangxinVideoRepository(tangxinBackend.api)
+    private val commentRepository: CommentRepository = TangxinCommentRepository(tangxinBackend.api)
+    private val userVideoListRepository: UserVideoListRepository = TangxinEmptyUserVideoListRepository()
+    private val userPlaylistRepository: UserPlaylistRepository = TangxinEmptyUserPlaylistRepository()
+    private val onlineWatchHistoryRepository: OnlineWatchHistoryRepository = TangxinEmptyOnlineWatchHistoryRepository()
     private val cachedCurrentUserId = AtomicReference<CachedCurrentUserId?>(null)
     private val currentUserIdCacheToken = AtomicReference(Any())
     private val currentUserIdLock = Mutex()
