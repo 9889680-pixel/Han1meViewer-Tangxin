@@ -15,9 +15,7 @@ import Han1meShared
 /// - `.subscribedArtist(name)` — runs `/subscriptions?query=<name>`; used by
 ///   following cards because that endpoint returns the complete author list.
 /// - `.keyword(name)` — runs `/search?query=<name>`; used by tag entry points.
-/// - `.homeSection(request)` — runs the canonical home-section filter
-///   (`SearchFilterState.homeSection(...)`); used by the home banner /
-///   category 更多 buttons.
+/// - `.homeSection(request)` — lists videos for a home-section 更多 entry.
 struct ArtistVideosView: View {
     /// Title shown in the navigation bar.
     let title: String
@@ -78,12 +76,7 @@ struct ArtistVideosView: View {
         case .keyword(let keyword):
             viewModel.search(keyword: keyword, recordHistory: false)
         case .homeSection(let request):
-            Task {
-                let catalog = await Task.detached(priority: .userInitiated) {
-                    SearchOptionCatalog.shared
-                }.value
-                viewModel.openHomeSection(request, catalog: catalog)
-            }
+            viewModel.openHomeSection(request)
         }
     }
 

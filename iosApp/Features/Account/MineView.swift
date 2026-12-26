@@ -77,12 +77,7 @@ struct MineView: View {
                         MineMenuRow(title: "稍后观看", systemImage: "clock")
                     }
                     NavigationLink {
-                        UserVideoListView(
-                            title: String(localized: "收藏影片"),
-                            emptyMessage: String(localized: "暂无收藏影片"),
-                            feature: environment.favoriteVideoFeature(),
-                            environment: environment
-                        )
+                        FavoritesView(environment: environment, hidesTabBar: true)
                     } label: {
                         MineMenuRow(title: "收藏影片", systemImage: "heart")
                     }
@@ -97,11 +92,7 @@ struct MineView: View {
                 }
 
                 Section("视频") {
-                    NavigationLink {
-                        OnlineWatchHistoryView(environment: environment)
-                    } label: {
-                        MineMenuRow(title: "在线历史", systemImage: "clock.arrow.circlepath")
-                    }
+                    // 历史只保留本地观看历史（WatchHistoryStore）
                     NavigationLink {
                         WatchHistoryView(environment: environment)
                     } label: {

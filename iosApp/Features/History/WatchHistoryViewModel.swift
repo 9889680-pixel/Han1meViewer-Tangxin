@@ -33,6 +33,17 @@ final class WatchHistoryViewModel: ObservableObject {
         load()
     }
 
+    /// 页面每次出现时刷新本地数据：首次正常加载，之后静默刷新（不闪 loading）。
+    func reloadOnAppear() {
+        if case .idle = state {
+            load()
+        } else {
+            Task { [weak self] in
+                await self?.refresh()
+            }
+        }
+    }
+
     func load() {
         loadTask?.cancel()
         requestGeneration += 1

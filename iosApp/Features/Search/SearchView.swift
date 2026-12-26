@@ -5,75 +5,110 @@ import Han1meShared
 struct SearchView: View {
     @AppStorage(VideoCardGridPreference.key) private var videoGridColumns = VideoCardGridPreference.automatic
     @State private var keyword = ""
-    @State private var isShowingFilters = false
-    @State private var catalog = SearchOptionCatalog.empty
     @StateObject private var viewModel: SearchViewModel
     @Binding private var launchRequest: SearchLaunchRequest?
     private let videoFeature: VideoFeature
     private let commentFeature: CommentFeature
+    private let focusSignal: UUID
+    @FocusState private var isSearchFieldFocused: Bool
 
-    init(environment: SharedAppEnvironment, launchRequest: Binding<SearchLaunchRequest?> = .constant(nil)) {
+    init(
+        environment: SharedAppEnvironment,
+        launchRequest: Binding<SearchLaunchRequest?> = .constant(nil),
+        focusSignal: UUID = UUID()
+    ) {
         self.videoFeature = environment.videoFeature()
         self.commentFeature = environment.commentFeature()
         _launchRequest = launchRequest
+        self.focusSignal = focusSignal
         _viewModel = StateObject(wrappedValue: SearchViewModel(searchFeature: environment.searchFeature()))
     }
 
     var body: some View {
         CompatibleNavigationStack {
-            content
+            VStack(spacing: 0) {
+                searchField
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             .navigationTitle("搜索")
             .logScreen("Search")
-            .searchable(
-                text: $keyword,
-                placement: .automatic,
-                prompt: "搜索影片、标签或作者"
-            )
-            .onSubmit(of: .search) {
-                let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty || viewModel.filters.activeCount > 0 else { return }
-                viewModel.search(keyword: keyword)
-            }
-            .background(SearchTextFieldReturnKeyEnabler())
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        isShowingFilters = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .frame(width: 44, height: 44)
-                            .foregroundStyle(viewModel.filters.activeCount > 0 ? Color.accentColor : Color.primary)
-                    }
-                    .tint(viewModel.filters.activeCount > 0 ? Color.accentColor : Color.primary)
-                }
-            }
             .onAppear {
                 // Settings can clear history while this tab retains its model.
                 if case .idle = viewModel.state {
                     viewModel.loadHistory()
                 }
                 consumeLaunchRequestIfNeeded()
-            }
-            .task {
-                await loadCatalogIfNeeded()
-                consumeLaunchRequestIfNeeded()
+                requestSearchFocus()
             }
             .onValueChange(of: launchRequest?.id) { _ in
                 consumeLaunchRequestIfNeeded()
             }
-            .onValueChange(of: catalog.isLoaded) { _ in
-                consumeLaunchRequestIfNeeded()
+            .onValueChange(of: focusSignal) { _ in
+                requestSearchFocus()
             }
-            .sheet(isPresented: $isShowingFilters) {
-                SearchFilterSheet(
-                    catalog: catalog,
-                    initialFilters: viewModel.filters,
-                    onApply: { filters in
-                        viewModel.search(keyword: keyword, filters: filters)
-                    }
-                )
-                .presentationDragIndicator(.visible)
+        }
+    }
+
+    // MARK: - 搜索输入框（无筛选，点底栏搜索立即聚焦）
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.body.weight(.medium))
+                .foregroundStyle(.secondary)
+
+            TextField("搜索影片、标签或作者", text: $keyword)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($isSearchFieldFocused)
+                .onSubmit {
+                    submitSearch()
+                }
+
+            if !keyword.isEmpty {
+                Button {
+                    keyword = ""
+                    viewModel.showHistory()
+                    requestSearchFocus()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除")
             }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(Color(.systemBackground))
+    }
+
+    private func submitSearch() {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            viewModel.showHistory()
+            return
+        }
+        viewModel.search(keyword: keyword)
+    }
+
+    /// 让搜索输入框立刻成为第一响应者并弹出键盘
+    private func requestSearchFocus() {
+        isSearchFieldFocused = false
+        DispatchQueue.main.async {
+            self.isSearchFieldFocused = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            self.isSearchFieldFocused = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            self.isSearchFieldFocused = true
         }
     }
 
@@ -146,22 +181,14 @@ struct SearchView: View {
                             ForEach(viewModel.history) { item in
                                 Button {
                                     keyword = item.keyword
-                                    viewModel.restoreFromHistory(item, catalog: catalog)
+                                    viewModel.restoreFromHistory(item)
                                 } label: {
                                     HStack {
                                         Image(systemName: "clock.arrow.circlepath")
                                             .foregroundStyle(.secondary)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(item.title)
-                                                .font(.body)
-                                                .foregroundStyle(.primary)
-
-                                            if item.hasKeyword && item.hasFilterSummary {
-                                                Text(item.filterSummary)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
+                                        Text(item.title)
+                                            .font(.body)
+                                            .foregroundStyle(.primary)
                                         Spacer()
                                         Image(systemName: "chevron.right")
                                             .font(.caption.weight(.semibold))
@@ -179,6 +206,7 @@ struct SearchView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 18)
                 }
+                .scrollDismissesKeyboard(.immediately)
                 .background(Color(.systemBackground))
             }
         }
@@ -188,26 +216,14 @@ struct SearchView: View {
         guard let request = launchRequest else {
             return
         }
-        guard catalog.isLoaded else {
-            return
-        }
         keyword = ""
         if let requestKeyword = request.keyword {
             keyword = requestKeyword
             viewModel.search(keyword: requestKeyword, recordHistory: false)
         } else {
-            viewModel.openHomeSection(request, catalog: catalog)
+            viewModel.openHomeSection(request)
         }
         launchRequest = nil
-    }
-
-    private func loadCatalogIfNeeded() async {
-        guard !catalog.isLoaded else {
-            return
-        }
-        catalog = await Task.detached(priority: .utility) {
-            SearchOptionCatalog()
-        }.value
     }
 
     private func resultList(snapshot: SearchScreenSnapshot) -> some View {
@@ -228,12 +244,12 @@ struct SearchView: View {
                 resultHeading
             }
         }
+        .scrollDismissesKeyboard(.immediately)
         .refreshable {
             // Refresh in place (keeps the current results visible and
-            // re-runs with the active keyword/filters) instead of search(),
+            // re-runs with the active keyword) instead of search(),
             // which goes through load() → state=.loading and blanks the list
-            // to a spinner — the abrupt "list → blank → list" was the janky
-            // pull-to-refresh the user saw.
+            // to a spinner.
             await viewModel.refresh()
         }
         .listStyle(.insetGrouped)
@@ -261,12 +277,14 @@ struct SearchView: View {
             }
             .padding(16)
         }
+        .scrollDismissesKeyboard(.immediately)
         .background(Color(.systemGroupedBackground))
         .refreshable { await viewModel.refresh() }
     }
 
+    /// 糖心封面都是横图
     private var resultCoverLayout: VideoCoverLayout {
-        viewModel.filters.isHanimeOnly ? .hanimePortrait : .landscape
+        .landscape
     }
 
     private var resultHeading: some View {
@@ -319,5 +337,4 @@ struct SearchView: View {
             }
         )
     }
-
 }

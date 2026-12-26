@@ -74,7 +74,10 @@ final class VideoDetailViewModel: ObservableObject {
             guard !Task.isCancelled, loadingVideoCode == videoCode else { return }
             loadedVideoCode = videoCode
             lastSavedPlaybackMillis = snapshot.playbackPositionMillis
-            state = .loaded(VideoDetailScreenSnapshot(snapshot))
+            // 收藏状态以本地收藏夹为准（糖心接口不提供收藏数据）
+            let screenSnapshot = VideoDetailScreenSnapshot(snapshot)
+                .updatingFavorite(isFavorite: LocalFavoritesStore.shared.contains(videoCode))
+            state = .loaded(screenSnapshot)
         } catch is CancellationError {
             return
         } catch {
@@ -115,24 +118,26 @@ final class VideoDetailViewModel: ObservableObject {
         actionMessage = VideoActionMessage(message: message, kind: kind)
     }
 
+    /// 收藏/取消收藏：全部写入本地收藏夹（LocalFavoritesStore），不依赖账号与服务器
     func toggleFavorite(snapshot: VideoDetailScreenSnapshot) {
-        guard snapshot.currentUserId != nil else {
-            showActionMessage(String(localized: "video.action.login_required"))
-            return
-        }
-        runAction(id: "favorite") {
-            let nextValue = !snapshot.isFav
-            try await self.videoFeature.setFavorite(
+        let nextValue = !snapshot.isFav
+        if nextValue {
+            let record = FavoriteVideo(
                 videoCode: snapshot.videoCode,
-                currentUserId: snapshot.currentUserId,
-                csrfToken: snapshot.csrfToken,
-                isFavorite: nextValue
+                title: snapshot.title,
+                coverUrl: snapshot.coverUrl,
+                artistName: snapshot.artist?.name,
+                views: snapshot.views,
+                savedAtEpochMillis: Int64(Date().timeIntervalSince1970 * 1000)
             )
-            self.updateLoadedSnapshot { $0.updatingFavorite(isFavorite: nextValue) }
-            let key = nextValue ? "video.action.favorite.added" : "video.action.favorite.removed"
-            let symbol = nextValue ? "heart.fill" : "heart.slash.fill"
-            self.showActionMessage(NSLocalizedString(key, comment: ""), kind: .success(systemImage: symbol))
+            LocalFavoritesStore.shared.add(record)
+        } else {
+            LocalFavoritesStore.shared.remove(videoCode: snapshot.videoCode)
         }
+        updateLoadedSnapshot { $0.updatingFavorite(isFavorite: nextValue) }
+        let key = nextValue ? "video.action.favorite.added" : "video.action.favorite.removed"
+        let symbol = nextValue ? "heart.fill" : "heart.slash.fill"
+        showActionMessage(NSLocalizedString(key, comment: ""), kind: .success(systemImage: symbol))
     }
 
     func toggleWatchLater(snapshot: VideoDetailScreenSnapshot) {

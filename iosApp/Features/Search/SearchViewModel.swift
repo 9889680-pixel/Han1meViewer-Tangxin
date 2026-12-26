@@ -4,11 +4,9 @@ import Han1meShared
 @MainActor
 final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
     @Published private(set) var history: [SearchHistoryRow] = []
-    @Published var filters = SearchFilterState()
 
     private let searchFeature: SearchFeature
     private var currentKeyword = ""
-    private var currentFilters = SearchFilterState()
     private var currentRecordHistory = false
     private var currentSearchScope = SearchScope.videos
 
@@ -44,8 +42,10 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
                     guard let item = snapshot.itemAt(index: Int32(index)) else {
                         return nil
                     }
+                    let keyword = item.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !keyword.isEmpty else { return nil }
                     return SearchHistoryRow(
-                        keyword: item.keyword,
+                        keyword: keyword,
                         filterSummary: item.filterSummary,
                         filterData: item.filterData
                     )
@@ -68,44 +68,29 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
     func showHistory() {
         loadHistory()
         currentKeyword = ""
-        currentFilters = SearchFilterState()
         currentRecordHistory = false
         currentSearchScope = .videos
-        filters.reset()
         resetPaginationToIdle()
     }
 
-    func restoreFromHistory(_ item: SearchHistoryRow, catalog: SearchOptionCatalog = .empty) {
-        // Restore filters from stored JSON; reset when the history row had none.
-        if !item.filterData.isEmpty,
-           let data = item.filterData.data(using: .utf8),
-           let restored = try? JSONDecoder().decode(SearchFilterCodable.self, from: data) {
-            filters = restored.toFilterState(catalog: catalog)
-        } else {
-            filters.reset()
-        }
-        search(keyword: item.keyword, filters: filters)
+    func restoreFromHistory(_ item: SearchHistoryRow) {
+        search(keyword: item.keyword)
     }
 
-    func search(keyword: String, filters: SearchFilterState? = nil, recordHistory: Bool = true) {
+    func search(keyword: String, recordHistory: Bool = true) {
         let trimmedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        let nextFilters = filters ?? self.filters
         currentKeyword = trimmedKeyword
-        currentFilters = nextFilters
         currentRecordHistory = recordHistory
         currentSearchScope = .videos
-        self.filters = nextFilters
-        AppLogger.log("search filters=\(nextFilters.activeCount)")
+        AppLogger.log("search keyword length=\(trimmedKeyword.count)")
         super.load()
     }
 
     func searchArtist(_ artistName: String) {
         let trimmedArtistName = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         currentKeyword = trimmedArtistName
-        currentFilters = SearchFilterState()
         currentRecordHistory = false
         currentSearchScope = .artist
-        filters.reset()
         AppLogger.log("search artist")
         super.load()
     }
@@ -113,21 +98,15 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
     func searchSubscribedArtist(_ artistName: String) {
         let trimmedArtistName = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         currentKeyword = trimmedArtistName
-        currentFilters = SearchFilterState()
         currentRecordHistory = false
         currentSearchScope = .subscribedArtist
-        filters.reset()
         AppLogger.log("search subscribed artist")
         super.load()
     }
 
-    func openHomeSection(_ request: SearchLaunchRequest, catalog: SearchOptionCatalog) {
-        let filters = SearchFilterState.homeSection(key: request.sectionKey, catalog: catalog)
-        search(keyword: "", filters: filters, recordHistory: false)
-    }
-
-    func resetFilters() {
-        filters.reset()
+    /// 首页栏目“更多”：糖心没有对应的筛选条件，直接按“最新”列表拉取
+    func openHomeSection(_ request: SearchLaunchRequest) {
+        search(keyword: "", recordHistory: false)
     }
 
     override func fetchPage(page: Int32, appendingTo existingSnapshot: SearchScreenSnapshot?) async throws -> SearchScreenSnapshot {
@@ -138,18 +117,18 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         case .subscribedArtist:
             snapshot = try await searchFeature.searchSubscribedArtist(keyword: currentKeyword, page: page)
         case .videos:
-            let filterDataJSON = Self.encodeFilterData(currentFilters)
+            // 只按关键词搜索：筛选（类型/排序/标签/品牌等）功能已去掉
             snapshot = try await searchFeature.searchAdvanced(
                 keyword: currentKeyword,
-                genre: currentFilters.genre?.searchKey,
-                sort: currentFilters.sort?.searchKey,
-                broad: currentFilters.broad,
-                releaseDate: currentFilters.releaseDate?.searchKey,
-                duration: currentFilters.duration?.searchKey,
-                tags: currentFilters.selectedTagKeys.joined(separator: "\n"),
-                brands: currentFilters.selectedBrandKeys.joined(separator: "\n"),
-                filterSummary: currentFilters.summaryItems.joined(separator: " · "),
-                filterData: filterDataJSON,
+                genre: nil,
+                sort: nil,
+                broad: false,
+                releaseDate: nil,
+                duration: nil,
+                tags: "",
+                brands: "",
+                filterSummary: "",
+                filterData: "",
                 page: page,
                 recordHistory: currentRecordHistory && page == 1
             )
@@ -161,15 +140,6 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         }
         return screenSnapshot
     }
-
-    private static func encodeFilterData(_ filters: SearchFilterState) -> String {
-        let codable = SearchFilterCodable.from(filters)
-        guard let data = try? JSONEncoder().encode(codable),
-              let json = String(data: data, encoding: .utf8) else {
-            return ""
-        }
-        return json
-    }
 }
 
 struct SearchHistoryRow: Identifiable, Hashable {
@@ -177,54 +147,10 @@ struct SearchHistoryRow: Identifiable, Hashable {
     let filterSummary: String
     let filterData: String
 
-    var id: String {
-        "\(keyword)\n\(filterSummary)"
-    }
-
-    var hasKeyword: Bool {
-        !keyword.isEmpty
-    }
-
-    var hasFilterSummary: Bool {
-        !filterSummary.isEmpty
-    }
+    var id: String { keyword }
 
     var title: String {
-        hasKeyword ? keyword : (hasFilterSummary ? filterSummary : "空关键词")
-    }
-}
-
-struct SearchFilterCodable: Codable {
-    let genre: String?
-    let sort: String?
-    let duration: String?
-    let releaseDate: String?
-    let broad: Bool
-    let tags: [String]
-    let brands: [String]
-
-    static func from(_ state: SearchFilterState) -> SearchFilterCodable {
-        SearchFilterCodable(
-            genre: state.genre?.searchKey,
-            sort: state.sort?.searchKey,
-            duration: state.duration?.searchKey,
-            releaseDate: state.releaseDate?.searchKey,
-            broad: state.broad,
-            tags: state.selectedTagKeys,
-            brands: state.selectedBrandKeys
-        )
-    }
-
-    func toFilterState(catalog: SearchOptionCatalog = .empty) -> SearchFilterState {
-        var state = SearchFilterState()
-        if let genre { state.genre = catalog.resolveGenre(genre) }
-        if let sort { state.sort = catalog.resolveSort(sort) }
-        if let duration { state.duration = catalog.resolveDuration(duration) }
-        if let releaseDate { state.releaseDate = catalog.resolveReleaseDate(releaseDate) }
-        state.broad = broad
-        state.tags = Set(tags.map { catalog.resolveTag($0) })
-        state.brands = Set(brands.map { catalog.resolveBrand($0) })
-        return state
+        keyword
     }
 }
 

@@ -13,12 +13,15 @@ struct Han1meViewerApp: App {
         homeUrl: AppDomain.currentHomeURL
     )
     @StateObject private var homeTabBarVisibility = TabBarVisibilityController()
-    @StateObject private var followingTabBarVisibility = TabBarVisibilityController()
+    @StateObject private var historyTabBarVisibility = TabBarVisibilityController()
+    @StateObject private var favoritesTabBarVisibility = TabBarVisibilityController()
     @StateObject private var mineTabBarVisibility = TabBarVisibilityController()
     @StateObject private var searchTabBarVisibility = TabBarVisibilityController()
     @State private var selectedTab: MainTab = .home
     @State private var searchLaunchRequest: SearchLaunchRequest?
     @State private var deepLinkedVideo: DeepLinkedVideo?
+    /// 每次点底栏搜索按钮都换一个新值，SearchView 收到后立刻聚焦输入框弹出键盘
+    @State private var searchFocusSignal = UUID()
     /// Per-tab "pop to root" signal. Tapping ANY tab — including the
     /// currently selected one — bumps that tab's signal, which a hidden
     /// helper (PopToRootOnSignal) inside that tab observes and uses to
@@ -27,7 +30,8 @@ struct Han1meViewerApp: App {
     /// and their resources released; the tab's root view itself is NOT
     /// rebuilt.
     @State private var homeTabPopSignal = UUID()
-    @State private var followingTabPopSignal = UUID()
+    @State private var historyTabPopSignal = UUID()
+    @State private var favoritesTabPopSignal = UUID()
     @State private var mineTabPopSignal = UUID()
     @State private var searchTabPopSignal = UUID()
 
@@ -48,9 +52,11 @@ struct Han1meViewerApp: App {
     private func bumpPopSignal(for tab: MainTab) {
         switch tab {
         case .home:      homeTabPopSignal = UUID()
-        case .following: followingTabPopSignal = UUID()
+        case .history:   historyTabPopSignal = UUID()
+        case .favorites: favoritesTabPopSignal = UUID()
         case .mine:      mineTabPopSignal = UUID()
         case .search:
+            searchFocusSignal = UUID()
             if #unavailable(iOS 26.0) {
                 searchTabPopSignal = UUID()
             }
@@ -134,10 +140,16 @@ struct Han1meViewerApp: App {
                     .popsToRootWhen(signal: homeTabPopSignal)
             }
 
-            Tab("关注", systemImage: "heart.fill", value: MainTab.following) {
-                FollowingView(environment: sharedEnvironment)
-                    .environment(\.tabBarVisibility, followingTabBarVisibility)
-                    .popsToRootWhen(signal: followingTabPopSignal)
+            Tab("历史", systemImage: "clock.fill", value: MainTab.history) {
+                HistoryTabView(environment: sharedEnvironment)
+                    .environment(\.tabBarVisibility, historyTabBarVisibility)
+                    .popsToRootWhen(signal: historyTabPopSignal)
+            }
+
+            Tab("收藏", systemImage: "heart.fill", value: MainTab.favorites) {
+                FavoritesTabView(environment: sharedEnvironment)
+                    .environment(\.tabBarVisibility, favoritesTabBarVisibility)
+                    .popsToRootWhen(signal: favoritesTabPopSignal)
             }
 
             Tab("我的", systemImage: "person.crop.circle.fill", value: MainTab.mine) {
@@ -146,14 +158,19 @@ struct Han1meViewerApp: App {
                     .popsToRootWhen(signal: mineTabPopSignal)
             }
 
+            // iOS 26 原生行为：role 为 .search 的 Tab 会显示成底栏右侧独立的圆形搜索按钮，
+            // 与首页/历史/收藏/我的胶囊标签并排（对齐参考布局）。
             Tab("搜索", systemImage: "magnifyingglass", value: MainTab.search, role: .search) {
                 // NOTE: no .popsToRootWhen here. The PopToRootOnSignal helper
                 // is a .background(UIViewControllerRepresentable) which, on the
                 // iOS 26 search-role tab, disrupts the system's integrated
-                // search-field layout (the search box renders wrong). The
-                // search tab rarely needs the tap-to-pop behaviour anyway.
-                SearchView(environment: sharedEnvironment, launchRequest: $searchLaunchRequest)
-                    .environment(\.tabBarVisibility, searchTabBarVisibility)
+                // search-field layout (the search box renders wrong).
+                SearchView(
+                    environment: sharedEnvironment,
+                    launchRequest: $searchLaunchRequest,
+                    focusSignal: searchFocusSignal
+                )
+                .environment(\.tabBarVisibility, searchTabBarVisibility)
             }
         }
         .tint(.red)
@@ -172,13 +189,21 @@ struct Han1meViewerApp: App {
                 }
                 .tag(MainTab.home)
 
-            FollowingView(environment: sharedEnvironment)
-                .environment(\.tabBarVisibility, followingTabBarVisibility)
-                .popsToRootWhen(signal: followingTabPopSignal)
+            HistoryTabView(environment: sharedEnvironment)
+                .environment(\.tabBarVisibility, historyTabBarVisibility)
+                .popsToRootWhen(signal: historyTabPopSignal)
                 .tabItem {
-                    Label("关注", systemImage: "heart")
+                    Label("历史", systemImage: "clock")
                 }
-                .tag(MainTab.following)
+                .tag(MainTab.history)
+
+            FavoritesTabView(environment: sharedEnvironment)
+                .environment(\.tabBarVisibility, favoritesTabBarVisibility)
+                .popsToRootWhen(signal: favoritesTabPopSignal)
+                .tabItem {
+                    Label("收藏", systemImage: "heart")
+                }
+                .tag(MainTab.favorites)
 
             MineView(environment: sharedEnvironment)
                 .environment(\.tabBarVisibility, mineTabBarVisibility)
@@ -188,13 +213,17 @@ struct Han1meViewerApp: App {
                 }
                 .tag(MainTab.mine)
 
-            SearchView(environment: sharedEnvironment, launchRequest: $searchLaunchRequest)
-                .environment(\.tabBarVisibility, searchTabBarVisibility)
-                .popsToRootWhen(signal: searchTabPopSignal)
-                .tabItem {
-                    Label("搜索", systemImage: "magnifyingglass")
-                }
-                .tag(MainTab.search)
+            SearchView(
+                environment: sharedEnvironment,
+                launchRequest: $searchLaunchRequest,
+                focusSignal: searchFocusSignal
+            )
+            .environment(\.tabBarVisibility, searchTabBarVisibility)
+            .popsToRootWhen(signal: searchTabPopSignal)
+            .tabItem {
+                Label("搜索", systemImage: "magnifyingglass")
+            }
+            .tag(MainTab.search)
         }
         .tint(.red)
     }
@@ -212,13 +241,15 @@ struct Han1meViewerApp: App {
 
     private func openSearch(keyword: String) {
         searchLaunchRequest = SearchLaunchRequest(sectionKey: "keyword", sectionTitle: keyword, keyword: keyword)
+        searchFocusSignal = UUID()
         selectedTab = .search
     }
 }
 
 private enum MainTab: Hashable {
     case home
-    case following
+    case history
+    case favorites
     case mine
     case search
 }

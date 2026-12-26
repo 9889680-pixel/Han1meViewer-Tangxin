@@ -5,22 +5,36 @@ struct WatchHistoryView: View {
     @StateObject private var viewModel: WatchHistoryViewModel
     private let videoFeature: VideoFeature
     private let commentFeature: CommentFeature
+    private let hidesTabBar: Bool
+    private let pageTitle: String
 
-    init(environment: SharedAppEnvironment) {
+    init(environment: SharedAppEnvironment, hidesTabBar: Bool = true, title: String = "观看历史") {
         self.videoFeature = environment.videoFeature()
         self.commentFeature = environment.commentFeature()
+        self.hidesTabBar = hidesTabBar
+        self.pageTitle = title
         _viewModel = StateObject(wrappedValue: WatchHistoryViewModel(watchHistoryFeature: environment.watchHistoryFeature()))
     }
 
     var body: some View {
+        Group {
+            if hidesTabBar {
+                page.hidesTabBarOnAppear()
+            } else {
+                page
+            }
+        }
+    }
+
+    private var page: some View {
         content
-            .navigationTitle("观看历史")
-            .hidesTabBarOnAppear()
+            .navigationTitle(pageTitle)
             .refreshable {
                 await viewModel.refresh()
             }
             .onAppear {
-                viewModel.loadIfNeeded()
+                // 本地观看历史：每次切回“历史”都静默刷新，刚看过的视频会立刻出现在最上面
+                viewModel.reloadOnAppear()
             }
     }
 
@@ -87,6 +101,17 @@ struct WatchHistoryView: View {
                 }
                 .listStyle(.insetGrouped)
             }
+        }
+    }
+}
+
+/// 底栏「历史」Tab 根页面：只读本地观看历史数据库（WatchHistoryStore）
+struct HistoryTabView: View {
+    let environment: SharedAppEnvironment
+
+    var body: some View {
+        CompatibleNavigationStack {
+            WatchHistoryView(environment: environment, hidesTabBar: false, title: "历史")
         }
     }
 }
