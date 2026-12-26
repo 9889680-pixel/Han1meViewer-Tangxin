@@ -14,6 +14,7 @@ struct Han1meViewerApp: App {
     )
     @StateObject private var navigationModel = AppNavigationModel()
     @State private var deepLinkedVideo: DeepLinkedVideo?
+    @State private var isShowingSplash = true
 
     init() {
         CrashReporter.install()
@@ -38,28 +39,43 @@ struct Han1meViewerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            AppTabBarHost(environment: sharedEnvironment, navigationModel: navigationModel)
-                .ignoresSafeArea()
-                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-                .environment(\.searchFeature, sharedEnvironment.searchFeature())
-                .onAppear {
-                    DownloadManager.shared.configure(environment: sharedEnvironment)
-                    AppLogger.log("app launched ios=\(UIDevice.current.systemVersion)")
-                }
-                .onOpenURL { url in
-                    handleDeepLink(url)
-                }
-                .sheet(item: $deepLinkedVideo) { item in
-                    CompatibleNavigationStack {
-                        VideoDetailView(
-                            videoCode: item.videoCode,
-                            videoFeature: sharedEnvironment.videoFeature(),
-                            commentFeature: sharedEnvironment.commentFeature()
-                        )
+            ZStack {
+                AppTabBarHost(environment: sharedEnvironment, navigationModel: navigationModel)
+                    .ignoresSafeArea()
+                    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                    .environment(\.searchFeature, sharedEnvironment.searchFeature())
+                    .onAppear {
+                        DownloadManager.shared.configure(environment: sharedEnvironment)
+                        AppLogger.log("app launched ios=\(UIDevice.current.systemVersion)")
                     }
-                    .environment(\.tabBarVisibility, nil)
-                    .presentationDragIndicator(.visible)
+                    .onOpenURL { url in
+                        handleDeepLink(url)
+                    }
+                    .sheet(item: $deepLinkedVideo) { item in
+                        CompatibleNavigationStack {
+                            VideoDetailView(
+                                videoCode: item.videoCode,
+                                videoFeature: sharedEnvironment.videoFeature(),
+                                commentFeature: sharedEnvironment.commentFeature()
+                            )
+                        }
+                        .environment(\.tabBarVisibility, nil)
+                        .presentationDragIndicator(.visible)
+                    }
+
+                if isShowingSplash {
+                    SplashScreenView()
+                        .transition(.opacity)
+                        .zIndex(10)
                 }
+            }
+            .task {
+                guard isShowingSplash else { return }
+                try? await Task.sleep(nanoseconds: 1_550_000_000)
+                withAnimation(.easeOut(duration: 0.45)) {
+                    isShowingSplash = false
+                }
+            }
         }
     }
 

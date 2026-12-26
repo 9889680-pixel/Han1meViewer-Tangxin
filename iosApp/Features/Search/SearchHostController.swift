@@ -10,6 +10,9 @@ final class SearchPageModel: ObservableObject {
     /// Mirrored into `UISearchBar.text`. SwiftUI only writes this when it
     /// needs to change the field programmatically (history tap, clear, deep link).
     @Published var keyword: String = ""
+    /// 仅外部程序化改写输入框（历史点击、清空、Deep Link）时变化；
+    /// UISearchBar 自身打字只更新 keyword，不发布它，避免回写打断中文拼音组字。
+    @Published private(set) var programmaticEditID = UUID()
     /// Bumped when the user submits a keyword from the keyboard search button
     /// or selects a search-history row.
     @Published private(set) var submitToken = UUID()
@@ -18,7 +21,17 @@ final class SearchPageModel: ObservableObject {
     /// Bumped when the tab is re-selected and the pushed detail page needs to pop.
     @Published private(set) var popToken = UUID()
 
+    /// Programmatic update (history selection / clear / deep link): syncs into UISearchBar.
     func setKeyword(_ value: String) {
+        if keyword != value {
+            keyword = value
+        }
+        programmaticEditID = UUID()
+    }
+
+    /// Typing from UISearchBar. Never echo back into the field so IME marked
+    /// text (Chinese pinyin composition) stays intact.
+    func setKeywordFromSearchBar(_ value: String) {
         guard keyword != value else { return }
         keyword = value
     }
@@ -48,6 +61,7 @@ final class SearchHostController: UIViewController, UISearchBarDelegate {
     private let pageModel = SearchPageModel()
     private let searchController = UISearchController(searchResultsController: nil)
     private var cancellables = Set<AnyCancellable>()
+    private var lastSyncedProgrammaticEditID: UUID?
 
     init(
         environment: SharedAppEnvironment,
@@ -110,12 +124,16 @@ final class SearchHostController: UIViewController, UISearchBarDelegate {
         ])
         hosting.didMove(toParent: self)
 
-        pageModel.$keyword
+        lastSyncedProgrammaticEditID = pageModel.programmaticEditID
+        pageModel.$programmaticEditID
             .receive(on: RunLoop.main)
-            .sink { [weak self] text in
-                guard let self else { return }
-                guard self.searchController.searchBar.text != text else { return }
-                self.searchController.searchBar.text = text
+            .sink { [weak self] editID in
+                guard let self, editID != self.lastSyncedProgrammaticEditID else { return }
+                self.lastSyncedProgrammaticEditID = editID
+                let text = self.pageModel.keyword
+                let searchBar = self.searchController.searchBar
+                guard searchBar.text != text else { return }
+                searchBar.text = text
             }
             .store(in: &cancellables)
     }
@@ -161,16 +179,19 @@ final class SearchHostController: UIViewController, UISearchBarDelegate {
     // MARK: - UISearchBarDelegate
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-        pageModel.setKeyword(searchText)
+        pageModel.setKeywordFromSearchBar(searchText)
     }
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-        pageModel.setKeyword(searchBar.text ?? "")
+        pageModel.setKeywordFromSearchBar(searchBar.text ?? "")
         pageModel.submit()
         searchBar.resignFirstResponder()
     }
 
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.text = ""
+        pageModel.setKeywordFromSearchBar("")
         pageModel.showHistory()
+        searchBar.resignFirstResponder()
     }
 }
