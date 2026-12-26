@@ -3,8 +3,6 @@
 package com.yenaly.han1meviewer.shared.tangxin
 
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.ULongVar
-import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
@@ -13,16 +11,20 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
-import platform.CommonCrypto.CCCrypt
-import platform.CommonCrypto.CCHmac
-import platform.CommonCrypto.CC_MD5
-import platform.CommonCrypto.CC_MD5_DIGEST_LENGTH
-import platform.CommonCrypto.kCCAlgorithmAES
-import platform.CommonCrypto.kCCBlockSizeAES128
-import platform.CommonCrypto.kCCOptionPKCS7Padding
-import platform.CommonCrypto.kCCSuccess
-import platform.CommonCrypto.kCCHmacAlgSHA256
-import platform.posix.memset
+import kotlinx.cinterop.value
+import platform.CoreCrypto.CCCrypt
+import platform.CoreCrypto.CCHmac
+import platform.CoreCrypto.CC_MD5
+import platform.CoreCrypto.CC_MD5_DIGEST_LENGTH
+import platform.CoreCrypto.kCCAlgorithmAES
+import platform.CoreCrypto.kCCDecrypt
+import platform.CoreCrypto.kCCEncrypt
+import platform.CoreCrypto.kCCOptionPKCS7Padding
+import platform.CoreCrypto.kCCSuccess
+import platform.CoreCrypto.kCCHmacAlgSHA256
+import platform.posix.size_tVar
+import platform.zlib.ZLIB_VERSION
+import platform.zlib.Z_BUF_ERROR
 import platform.zlib.Z_DEFAULT_COMPRESSION
 import platform.zlib.Z_DEFAULT_STRATEGY
 import platform.zlib.Z_DEFLATED
@@ -36,107 +38,116 @@ import platform.zlib.inflate
 import platform.zlib.inflateEnd
 import platform.zlib.inflateInit2_
 import platform.zlib.z_stream
-import platform.zlib.zlibVersion
 
 internal actual fun txMd5Hex(text: String): String {
-    val data = text.encodeToByteArray()
+    val bytes = text.encodeToByteArray()
     val digest = ByteArray(CC_MD5_DIGEST_LENGTH)
-    val src = if (data.isEmpty()) ByteArray(1) else data
-    src.usePinned { srcPin ->
-        digest.usePinned { dstPin ->
-            CC_MD5(srcPin.addressOf(0), data.size.convert(), dstPin.addressOf(0).reinterpret<UByteVar>())
+    val src = if (bytes.isEmpty()) ByteArray(1) else bytes
+    src.usePinned { pinnedBytes ->
+        digest.usePinned { pinnedDigest ->
+            CC_MD5(
+                data = if (bytes.isEmpty()) null else pinnedBytes.addressOf(0),
+                len = bytes.size.toUInt(),
+                md = pinnedDigest.addressOf(0).reinterpret(),
+            )
         }
     }
     return txHex(digest)
 }
 
 internal actual fun txHmacSha256(key: ByteArray, message: ByteArray): ByteArray {
-    val out = ByteArray(32)
+    val result = ByteArray(32)
     val keyBytes = if (key.isEmpty()) ByteArray(1) else key
     val msgBytes = if (message.isEmpty()) ByteArray(1) else message
-    keyBytes.usePinned { kp ->
-        msgBytes.usePinned { mp ->
-            out.usePinned { op ->
+    keyBytes.usePinned { pinnedKey ->
+        msgBytes.usePinned { pinnedData ->
+            result.usePinned { pinnedResult ->
                 CCHmac(
-                    kCCHmacAlgSHA256,
-                    kp.addressOf(0), key.size.convert(),
-                    mp.addressOf(0), message.size.convert(),
-                    op.addressOf(0),
+                    algorithm = kCCHmacAlgSHA256,
+                    key = if (key.isEmpty()) null else pinnedKey.addressOf(0),
+                    keyLength = key.size.toULong(),
+                    data = if (message.isEmpty()) null else pinnedData.addressOf(0),
+                    dataLength = message.size.toULong(),
+                    macOut = pinnedResult.addressOf(0),
                 )
             }
         }
     }
-    return out
+    return result
 }
 
-private fun txCCCrypt(op: Int, key: ByteArray, iv: ByteArray, input: ByteArray): ByteArray {
-    val outCap = input.size + kCCBlockSizeAES128 + 16
-    val out = ByteArray(outCap)
-    val src = if (input.isEmpty()) ByteArray(1) else input
-    val moved: Int = memScoped {
-        val movedVar = alloc<ULongVar>()
-        val status = src.usePinned { pin ->
-            key.usePinned { kp ->
-                iv.usePinned { ip ->
-                    out.usePinned { op2 ->
+private fun txCCCrypt(encrypt: Boolean, key: ByteArray, iv: ByteArray, input: ByteArray): ByteArray {
+    val out = ByteArray(input.size + 16)
+    return memScoped {
+        val moved = alloc<size_tVar>()
+        val status = key.usePinned { k ->
+            iv.usePinned { i ->
+                input.usePinned { d ->
+                    out.usePinned { o ->
                         CCCrypt(
-                            op.convert(), kCCAlgorithmAES, kCCOptionPKCS7Padding,
-                            kp.addressOf(0), key.size.convert(),
-                            ip.addressOf(0),
-                            pin.addressOf(0), input.size.convert(),
-                            op2.addressOf(0), outCap.convert(),
-                            movedVar.ptr,
+                            (if (encrypt) kCCEncrypt else kCCDecrypt).convert(),
+                            kCCAlgorithmAES.convert(),
+                            kCCOptionPKCS7Padding.convert(),
+                            k.addressOf(0),
+                            key.size.convert(),
+                            i.addressOf(0),
+                            if (input.isEmpty()) null else d.addressOf(0),
+                            input.size.convert(),
+                            o.addressOf(0),
+                            out.size.convert(),
+                            moved.ptr,
                         )
                     }
                 }
             }
         }
-        if (status.toInt() != kCCSuccess.toInt()) {
-            throw IllegalStateException("CCCrypt failed: $status")
-        }
-        movedVar.value.toInt()
+        require(status == kCCSuccess) { "AES failed ($status)" }
+        out.copyOf(moved.value.toInt())
     }
-    return out.copyOf(moved)
 }
 
 internal actual fun txAesCbcEncrypt(key: ByteArray, iv: ByteArray, plain: ByteArray): ByteArray =
-    txCCCrypt(0, key, iv, plain)
+    txCCCrypt(true, key, iv, plain)
 
 internal actual fun txAesCbcDecrypt(key: ByteArray, iv: ByteArray, cipher: ByteArray): ByteArray =
-    txCCCrypt(1, key, iv, cipher)
+    txCCCrypt(false, key, iv, cipher)
 
 internal actual fun txGzip(data: ByteArray): ByteArray = memScoped {
-    val strm = alloc<z_stream>()
-    memset(strm.ptr, 0, sizeOf<z_stream>().convert())
-    val initRc = deflateInit2_(
-        strm.ptr,
+    val stream = alloc<z_stream>()
+    stream.zalloc = null
+    stream.zfree = null
+    stream.opaque = null
+    stream.avail_in = 0u
+    stream.next_in = null
+    val started = deflateInit2_(
+        stream.ptr,
         Z_DEFAULT_COMPRESSION,
         Z_DEFLATED,
         15 + 16,
         8,
         Z_DEFAULT_STRATEGY,
-        zlibVersion(),
-        sizeOf<z_stream>().convert(),
+        ZLIB_VERSION,
+        sizeOf<z_stream>().toInt(),
     )
-    if (initRc != Z_OK) throw IllegalStateException("deflateInit2 failed: $initRc")
+    if (started != Z_OK) throw IllegalStateException("deflateInit2 failed: $started")
     try {
         val outCap = data.size + 64 + 32
         val out = ByteArray(outCap)
         val src = if (data.isEmpty()) ByteArray(1) else data
         val produced = src.usePinned { pin ->
             out.usePinned { pout ->
-                strm.next_in = pin.addressOf(0).reinterpret<UByteVar>()
-                strm.avail_in = data.size.toUInt()
-                strm.next_out = pout.addressOf(0).reinterpret<UByteVar>()
-                strm.avail_out = outCap.toUInt()
-                val rc = deflate(strm.ptr, Z_FINISH)
+                stream.next_in = pin.addressOf(0).reinterpret()
+                stream.avail_in = data.size.toUInt()
+                stream.next_out = pout.addressOf(0).reinterpret()
+                stream.avail_out = outCap.toUInt()
+                val rc = deflate(stream.ptr, Z_FINISH)
                 if (rc != Z_STREAM_END) throw IllegalStateException("deflate failed: $rc")
-                outCap - strm.avail_out.toInt()
+                outCap - stream.avail_out.toInt()
             }
         }
         out.copyOf(produced)
     } finally {
-        deflateEnd(strm.ptr)
+        deflateEnd(stream.ptr)
     }
 }
 
@@ -151,28 +162,37 @@ internal actual fun txGunzip(data: ByteArray): ByteArray {
 }
 
 private fun txInflateOnce(data: ByteArray, cap: Int): ByteArray? = memScoped {
-    val strm = alloc<z_stream>()
-    memset(strm.ptr, 0, sizeOf<z_stream>().convert())
-    val initRc = inflateInit2_(strm.ptr, 15 + 16, zlibVersion(), sizeOf<z_stream>().convert())
-    if (initRc != Z_OK) throw IllegalStateException("inflateInit2 failed: $initRc")
+    val stream = alloc<z_stream>()
+    stream.zalloc = null
+    stream.zfree = null
+    stream.opaque = null
+    stream.avail_in = 0u
+    stream.next_in = null
+    val initResult = inflateInit2_(
+        strm = stream.ptr,
+        windowBits = 15 + 16,
+        version = ZLIB_VERSION,
+        stream_size = sizeOf<z_stream>().toInt(),
+    )
+    if (initResult != Z_OK) throw IllegalStateException("inflateInit2 failed: $initResult")
     try {
         val out = ByteArray(cap)
         val src = if (data.isEmpty()) ByteArray(1) else data
         val rc = src.usePinned { pin ->
             out.usePinned { pout ->
-                strm.next_in = pin.addressOf(0).reinterpret<UByteVar>()
-                strm.avail_in = data.size.toUInt()
-                strm.next_out = pout.addressOf(0).reinterpret<UByteVar>()
-                strm.avail_out = cap.toUInt()
-                inflate(strm.ptr, Z_FINISH)
+                stream.next_in = pin.addressOf(0).reinterpret()
+                stream.avail_in = data.size.toUInt()
+                stream.next_out = pout.addressOf(0).reinterpret()
+                stream.avail_out = cap.toUInt()
+                inflate(stream.ptr, Z_FINISH)
             }
         }
         when (rc) {
-            Z_STREAM_END -> out.copyOf(cap - strm.avail_out.toInt())
-            Z_OK, -5 -> null
+            Z_STREAM_END -> out.copyOf(cap - stream.avail_out.toInt())
+            Z_OK, Z_BUF_ERROR -> null
             else -> throw IllegalStateException("inflate failed: $rc")
         }
     } finally {
-        inflateEnd(strm.ptr)
+        inflateEnd(stream.ptr)
     }
 }
