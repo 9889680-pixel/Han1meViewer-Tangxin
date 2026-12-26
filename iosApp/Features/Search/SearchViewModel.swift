@@ -13,7 +13,6 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
     private enum SearchScope {
         case videos
         case artist
-        case subscribedArtist
     }
 
     init(searchFeature: SearchFeature) {
@@ -95,15 +94,6 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         super.load()
     }
 
-    func searchSubscribedArtist(_ artistName: String) {
-        let trimmedArtistName = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        currentKeyword = trimmedArtistName
-        currentRecordHistory = false
-        currentSearchScope = .subscribedArtist
-        AppLogger.log("search subscribed artist")
-        super.load()
-    }
-
     /// 首页栏目“更多”：糖心没有对应的筛选条件，直接按“最新”列表拉取
     func openHomeSection(_ request: SearchLaunchRequest) {
         search(keyword: "", recordHistory: false)
@@ -114,8 +104,6 @@ final class SearchViewModel: PaginatedViewModel<SearchScreenSnapshot> {
         switch currentSearchScope {
         case .artist:
             snapshot = try await searchFeature.searchArtist(keyword: currentKeyword, page: page)
-        case .subscribedArtist:
-            snapshot = try await searchFeature.searchSubscribedArtist(keyword: currentKeyword, page: page)
         case .videos:
             // 只按关键词搜索：筛选（类型/排序/标签/品牌等）功能已去掉
             snapshot = try await searchFeature.searchAdvanced(

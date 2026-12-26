@@ -65,11 +65,6 @@ struct Han1meViewerApp: App {
                     .environment(\.tabBarVisibility, nil)
                     .presentationDragIndicator(.visible)
                 }
-                .modifier(
-                    CloudflareChallengePresenter(
-                        cloudflareFeature: sharedEnvironment.cloudflareFeature()
-                    )
-                )
         }
     }
 

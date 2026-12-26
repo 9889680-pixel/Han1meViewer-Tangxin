@@ -51,8 +51,7 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
     private var mineHosting: UIViewController!
     private var searchNavigationController: TabBarNavigationController!
     private var searchHostController: SearchHostController!
-    @available(iOS 26.0, *)
-    private var searchTab: UISearchTab?
+    private var searchTab: AnyObject?
 
     init(environment: SharedAppEnvironment, navigationModel: AppNavigationModel) {
         self.environment = environment
@@ -184,7 +183,7 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
 
     func selectSearchTab(activateSearchField: Bool) {
         let alreadySelected = selectedViewController === searchNavigationController
-        if #available(iOS 26.0, *), let searchTab {
+        if #available(iOS 26.0, *), let searchTab = searchTab as? UITab {
             if selectedTab !== searchTab {
                 selectedTab = searchTab
             }
@@ -204,7 +203,7 @@ final class MainTabBarController: UITabBarController, UITabBarControllerDelegate
     @available(iOS 18.0, *)
     func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
         guard tab === tabBarController.selectedTab else { return true }
-        if let searchTab = self.searchTab, tab === searchTab {
+        if let searchTab = self.searchTab as? UITab, tab === searchTab {
             searchHostController?.activateSearchField()
         }
         popToRoot(in: tab.viewController)

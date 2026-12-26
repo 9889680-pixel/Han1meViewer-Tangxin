@@ -27,14 +27,6 @@ enum DomainErrorCode {
         return after.trimmingCharacters(in: .whitespaces)
     }
 
-    static func isCloudflare(_ error: Error) -> Bool {
-        if error is CloudflareChallengeFailure { return false }
-        if let code = code(of: error) { return code == "cloudflare" }
-        // Fallback for non-DomainException bridges.
-        let l = error.localizedDescription.lowercased()
-        return l.contains("cloudflare") || l.contains("cf-mitigated")
-    }
-
     static func isIPBlocked(_ error: Error) -> Bool {
         code(of: error) == "ip_blocked"
     }

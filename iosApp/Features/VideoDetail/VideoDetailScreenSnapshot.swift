@@ -18,14 +18,10 @@ struct VideoDetailScreenSnapshot {
     private(set) var isFav: Bool
     let csrfToken: String?
     let currentUserId: String?
-    let originalComic: String?
     let playbackPositionMillis: Int64
     let tags: [String]
     let playbackSources: [VideoPlaybackSourceRow]
-    let playlistName: String?
     let relatedVideosUsePortraitCovers: Bool
-    let playlistVideos: [VideoRelatedRow]
-    private(set) var myListItems: [VideoMyListRow]
     let relatedVideos: [VideoRelatedRow]
 
     init(_ snapshot: VideoDetailSnapshot) {
@@ -44,15 +40,11 @@ struct VideoDetailScreenSnapshot {
         isFav = snapshot.isFav
         csrfToken = snapshot.csrfToken
         currentUserId = snapshot.currentUserId
-        originalComic = snapshot.originalComic
         playbackPositionMillis = snapshot.playbackPositionMillis
         artist = Self.makeArtist(snapshot)
         playbackSources = Self.makePlaybackSources(snapshot)
         tags = Self.makeTags(snapshot)
-        playlistName = snapshot.playlistName
         relatedVideosUsePortraitCovers = snapshot.relatedVideosUsePortraitCovers
-        playlistVideos = Self.makePlaylistVideos(snapshot)
-        myListItems = Self.makeMyListItems(snapshot)
         relatedVideos = Self.makeRelatedVideos(snapshot)
     }
 
@@ -102,14 +94,10 @@ struct VideoDetailScreenSnapshot {
         self.isFav = false
         self.csrfToken = nil
         self.currentUserId = nil
-        self.originalComic = nil
         self.playbackPositionMillis = playbackPositionMillis
         self.tags = []
         self.playbackSources = playbackSources
-        self.playlistName = nil
         self.relatedVideosUsePortraitCovers = false
-        self.playlistVideos = []
-        self.myListItems = []
         self.relatedVideos = []
     }
 
@@ -122,29 +110,12 @@ struct VideoDetailScreenSnapshot {
         return updated
     }
 
-    func updatingMyListItem(code: String, isSelected: Bool) -> VideoDetailScreenSnapshot {
-        var updated = self
-        updated.myListItems = myListItems.map { item in
-            item.code == code ? item.updatingSelection(isSelected) : item
-        }
-        return updated
-    }
-
-    func updatingArtistSubscription(isSubscribed: Bool) -> VideoDetailScreenSnapshot {
-        var updated = self
-        updated.artist = artist?.updatingSubscription(isSubscribed: isSubscribed)
-        return updated
-    }
-
     private static func makeArtist(_ snapshot: VideoDetailSnapshot) -> VideoArtistRow? {
         guard let name = snapshot.artistName, !name.isEmpty else { return nil }
         return VideoArtistRow(
             name: name,
             avatarUrl: snapshot.artistAvatarUrl,
-            genre: snapshot.artistGenre,
-            isSubscribed: snapshot.isArtistSubscribed,
-            subscriptionUserId: snapshot.artistSubscriptionUserId,
-            subscriptionArtistId: snapshot.artistSubscriptionArtistId
+            genre: snapshot.artistGenre
         )
     }
 
@@ -162,19 +133,6 @@ struct VideoDetailScreenSnapshot {
 
     private static func makeTags(_ snapshot: VideoDetailSnapshot) -> [String] {
         (0..<Int(snapshot.tagCount())).compactMap { snapshot.tagAt(index: Int32($0)) }
-    }
-
-    private static func makePlaylistVideos(_ snapshot: VideoDetailSnapshot) -> [VideoRelatedRow] {
-        (0..<Int(snapshot.playlistVideoCount())).compactMap { index in
-            snapshot.playlistVideoAt(index: Int32(index)).map(VideoRelatedRow.init)
-        }
-    }
-
-    private static func makeMyListItems(_ snapshot: VideoDetailSnapshot) -> [VideoMyListRow] {
-        (0..<Int(snapshot.myListItemCount())).compactMap { index in
-            guard let item = snapshot.myListItemAt(index: Int32(index)) else { return nil }
-            return VideoMyListRow(code: item.code, title: item.title, isSelected: item.isSelected)
-        }
     }
 
     private static func makeRelatedVideos(_ snapshot: VideoDetailSnapshot) -> [VideoRelatedRow] {

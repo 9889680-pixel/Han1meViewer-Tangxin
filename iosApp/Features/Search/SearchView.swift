@@ -137,7 +137,6 @@ struct SearchContentView: View {
                     viewModel.search(keyword: pageModel.keyword)
                 }
                 .buttonStyle(.borderedProminent)
-                CloudflareVerifyButton(errorMessage: message)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

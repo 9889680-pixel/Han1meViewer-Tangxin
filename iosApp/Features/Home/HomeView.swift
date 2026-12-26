@@ -9,20 +9,6 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.searchFeature) private var searchFeature
     @AppStorage(VideoCardGridPreference.key) private var preferredColumns = VideoCardGridPreference.automatic
-    /// User-customised home-section ordering. Stored as a comma-separated
-    /// list of section keys in NSUserDefaults for the active site.
-    /// Edited by HomeSectionOrderView (设置 → 首页栏目排序). Empty = use
-    /// the order the server returned. Sections present in the snapshot
-    /// but absent from the saved order are appended at the end (so newly
-    /// added server sections still surface).
-    @AppStorage(HomeSectionStorage.current.orderKey) private var homeSectionOrderRaw: String = ""
-
-    /// Comma-separated list of section keys the user has hidden from the
-    /// home page. Defaults to `aiGenerated` so a fresh install hides AI-
-    /// generated anime out of the box; the user can drag it into "已显示"
-    /// in the section-order page to bring it back.
-    @AppStorage(HomeSectionStorage.current.hiddenKey) private var homeSectionHiddenRaw: String = "aiGenerated"
-
     /// Measured once at the root ScrollView so individual category rails
     /// don't each trigger a second layout pass + duplicate image resize
     /// when scrolling into view on iPad.
@@ -116,9 +102,6 @@ struct HomeView: View {
                         viewModel.load()
                     }
                     .buttonStyle(.borderedProminent)
-                    if !isIPBlocked {
-                        CloudflareVerifyButton(errorMessage: message)
-                    }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity)
@@ -130,7 +113,7 @@ struct HomeView: View {
         case .loaded(let snapshot):
             let scroll = loadedScrollView(
                 banner: snapshot.banner,
-                sections: orderedSections(snapshot.sections),
+                sections: snapshot.sections,
                 cardWidth: resolvedCardWidth,
                 showsMoreLink: searchFeature != nil
             )
@@ -207,21 +190,6 @@ struct HomeView: View {
         }
     }
 
-    /// Reorders the snapshot's home sections according to the user's
-    /// saved preference. Sections in the saved order are emitted first;
-    /// any snapshot sections not yet ordered (e.g. new server sections)
-    /// keep their original relative order at the end. Saved keys that
-    /// no longer correspond to any current snapshot section are
-    /// silently ignored.
-    /// Apply the user's home-section preferences to the snapshot's
-    /// sections. Two-step:
-    /// 1. Drop any section listed in the hidden preference (defaults to
-    ///    `aiGenerated`).
-    /// 2. Reorder the remaining sections by their saved order. Sections
-    ///    in the snapshot but absent from the saved order are appended at
-    ///    the end (so newly added server sections still surface).
-    /// Saved keys that don't correspond to any section in the snapshot
-    /// are silently ignored.
     private static var usesTopSafeAreaBar: Bool {
         if #available(iOS 26.0, *) {
             return true
@@ -229,27 +197,6 @@ struct HomeView: View {
         return false
     }
 
-    private func orderedSections(_ sections: [HomeSectionRow]) -> [HomeSectionRow] {
-        let hidden = Set(homeSectionHiddenRaw.split(separator: ",").map(String.init))
-        let filtered = sections.filter { !hidden.contains($0.key) }
-        let preferred = homeSectionOrderRaw
-            .split(separator: ",")
-            .map(String.init)
-        guard !preferred.isEmpty else { return filtered }
-        let bySectionKey = Dictionary(uniqueKeysWithValues: filtered.map { ($0.key, $0) })
-        var seen = Set<String>()
-        var result: [HomeSectionRow] = []
-        for key in preferred {
-            if let section = bySectionKey[key], !seen.contains(key) {
-                result.append(section)
-                seen.insert(key)
-            }
-        }
-        for section in filtered where !seen.contains(section.key) {
-            result.append(section)
-        }
-        return result
-    }
 }
 
 private enum HomeRoute: Hashable {

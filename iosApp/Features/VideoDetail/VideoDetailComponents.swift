@@ -6,12 +6,8 @@ struct AndroidStyleIntroduction: View {
     let snapshot: VideoDetailScreenSnapshot
     let videoFeature: VideoFeature
     let commentFeature: CommentFeature
-    let isArtistActionRunning: Bool
-    let onToggleArtistSubscription: () -> Void
     let onToggleFavorite: () -> Void
-    let onSetMyListItem: (VideoMyListRow, Bool) -> Void
     let onShowMessage: (String) -> Void
-    let onOpenSeriesVideo: (String) -> Void
     let showsRelated: Bool
 
     var body: some View {
@@ -19,8 +15,6 @@ struct AndroidStyleIntroduction: View {
             if let artist = snapshot.artist {
                 ArtistCard(
                     artist: artist,
-                    isRunning: isArtistActionRunning,
-                    toggleAction: onToggleArtistSubscription,
                     videoFeature: videoFeature,
                     commentFeature: commentFeature
                 )
@@ -36,7 +30,6 @@ struct AndroidStyleIntroduction: View {
             ActionButtonRow(
                 snapshot: snapshot,
                 onToggleFavorite: onToggleFavorite,
-                onSetMyListItem: onSetMyListItem,
                 onShowMessage: onShowMessage,
                 onDownload: { source in
                     DownloadManager.shared.enqueue(
@@ -54,16 +47,6 @@ struct AndroidStyleIntroduction: View {
                 TagFlow(tags: snapshot.tags, videoFeature: videoFeature, commentFeature: commentFeature)
             }
 
-            if !snapshot.playlistVideos.isEmpty {
-                HorizontalVideoSection(
-                    title: "系列影片",
-                    subtitle: snapshot.playlistName,
-                    videos: snapshot.playlistVideos,
-                    showPlaying: true,
-                    onOpenVideo: onOpenSeriesVideo
-                )
-            }
-
             if showsRelated && !snapshot.relatedVideos.isEmpty {
                 RelatedVideoGrid(
                     videos: snapshot.relatedVideos,
@@ -79,67 +62,38 @@ struct AndroidStyleIntroduction: View {
 
 private struct ArtistCard: View {
     let artist: VideoArtistRow
-    let isRunning: Bool
-    let toggleAction: () -> Void
     let videoFeature: VideoFeature
     let commentFeature: CommentFeature
     @Environment(\.searchFeature) private var searchFeature
-    @State private var isConfirmingUnsubscribe = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            artistInfoTappable
-            Spacer()
-            Button {
-                if artist.isSubscribed {
-                    isConfirmingUnsubscribe = true
-                } else {
-                    toggleAction()
+        Group {
+            if let searchFeature {
+                NavigationLink {
+                    ArtistVideosView(
+                        artistName: artist.name,
+                        searchFeature: searchFeature,
+                        videoFeature: videoFeature,
+                        commentFeature: commentFeature
+                    )
+                } label: {
+                    artistInfoLabel
                 }
-            } label: {
-                Text(artist.isSubscribed ? "已订阅" : "订阅")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
-            }
-            .disabled(isRunning)
-            .buttonStyle(.plain)
-        }
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .confirmationDialog("取消订阅该作者", isPresented: $isConfirmingUnsubscribe) {
-            Button("取消订阅", role: .destructive, action: toggleAction)
-            Button("不取消", role: .cancel) {}
-        } message: {
-            Text("确定要取消订阅吗？")
-        }
-    }
-
-    @ViewBuilder
-    private var artistInfoTappable: some View {
-        if let searchFeature {
-            NavigationLink {
-                ArtistVideosView(
-                    artistName: artist.name,
-                    searchFeature: searchFeature,
-                    videoFeature: videoFeature,
-                    commentFeature: commentFeature
-                )
-            } label: {
+                .buttonStyle(.plain)
+            } else {
                 artistInfoLabel
             }
-            .buttonStyle(.plain)
-        } else {
-            artistInfoLabel
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var artistInfoLabel: some View {
         HStack(spacing: 12) {
             CachedRemoteImage(urlString: artist.avatarUrl, resizeWidth: 52)
-            .frame(width: 52, height: 52)
-            .clipShape(Circle())
+                .frame(width: 52, height: 52)
+                .clipShape(Circle())
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(artist.name)
@@ -150,6 +104,7 @@ private struct ArtistCard: View {
                     Text(genre).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
+            Spacer()
         }
         .contentShape(Rectangle())
     }
@@ -160,13 +115,10 @@ private struct TitleBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(snapshot.chineseTitle?.isEmpty == false ? snapshot.chineseTitle! : snapshot.title)
+            Text(snapshot.title)
                 .font(.title2.weight(.bold))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
-            if let chineseTitle = snapshot.chineseTitle, !chineseTitle.isEmpty, chineseTitle != snapshot.title {
-                Text(snapshot.title).font(.headline).foregroundStyle(.secondary).textSelection(.enabled)
-            }
         }
     }
 }
@@ -209,17 +161,10 @@ private struct ExpandableDescription: View {
 private struct ActionButtonRow: View {
     let snapshot: VideoDetailScreenSnapshot
     let onToggleFavorite: () -> Void
-    let onSetMyListItem: (VideoMyListRow, Bool) -> Void
     let onShowMessage: (String) -> Void
     let onDownload: (VideoPlaybackSourceRow) -> Void
-    @Environment(\.openURL) private var openURL
-    @State private var isShowingMyList = false
-    @State private var isShowingMoreActions = false
-    @State private var isShowingShareSheet = false
     @State private var isShowingDownloadQuality = false
 
-    private var videoURL: URL? { AppDomain.videoPageURL(code: snapshot.videoCode) }
-    private var downloadURL: URL? { AppDomain.videoPageURL(code: snapshot.videoCode, path: "download") }
     private var downloadableSources: [VideoPlaybackSourceRow] {
         snapshot.playbackSources.filter { $0.label.uppercased() != "AUTO" && !$0.url.isEmpty }
     }
@@ -227,67 +172,19 @@ private struct ActionButtonRow: View {
     var body: some View {
         HStack(spacing: 6) {
             LabelButton(title: snapshot.isFav ? "已收藏" : "收藏", systemImage: snapshot.isFav ? "heart.fill" : "heart", action: onToggleFavorite)
-            LabelButton(title: "更多", systemImage: "ellipsis.circle") { isShowingMoreActions = true }
-            LabelButton(title: "分享", systemImage: "square.and.arrow.up") {
-                if videoURL != nil { isShowingShareSheet = true }
-            }
-        }
-        .confirmationDialog("更多操作", isPresented: $isShowingMoreActions, titleVisibility: .visible) {
-            Button("加入列表") {
-                if snapshot.myListItems.isEmpty {
-                    onShowMessage(String(localized: "video.action.playlist.empty"))
-                } else {
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 150_000_000)
-                        isShowingMyList = true
-                    }
-                }
-            }
-            Button("下载") {
+            LabelButton(title: "下载", systemImage: "arrow.down.circle") {
                 if downloadableSources.isEmpty {
-                    if let downloadURL { openURL(downloadURL) }
+                    onShowMessage(String(localized: "暂无可下载线路"))
                 } else {
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 150_000_000)
-                        isShowingDownloadQuality = true
-                    }
+                    isShowingDownloadQuality = true
                 }
             }
-            if snapshot.originalComic?.isEmpty == false {
-                Button("原作漫画") {
-                    if let originalComic = snapshot.originalComic, let url = URL(string: originalComic) { openURL(url) }
-                }
-            }
-            Button("网页") { if let videoURL { openURL(videoURL) } }
-            Button("取消", role: .cancel) {}
-        }
-        .confirmationDialog("播放列表", isPresented: $isShowingMyList) {
-            ForEach(snapshot.myListItems) { item in
-                Button(String(format: NSLocalizedString(item.isSelected ? "video.playlist.remove_item" : "video.playlist.add_item", comment: ""), item.title)) {
-                    onSetMyListItem(item, !item.isSelected)
-                }
-            }
-        }
-        .sheet(isPresented: $isShowingShareSheet) {
-            if let videoURL { ActivityView(activityItems: [videoURL]).presentationDragIndicator(.visible) }
         }
         .confirmationDialog("选择下载画质", isPresented: $isShowingDownloadQuality, titleVisibility: .visible) {
             ForEach(downloadableSources) { source in Button(source.label) { onDownload(source) } }
+            Button("取消", role: .cancel) {}
         }
     }
-}
-
-private struct ActivityView: UIViewControllerRepresentable {
-    let activityItems: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
-        controller.popoverPresentationController?.sourceView = controller.view
-        controller.popoverPresentationController?.sourceRect = CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 0, height: 0)
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 private struct LabelButton: View {

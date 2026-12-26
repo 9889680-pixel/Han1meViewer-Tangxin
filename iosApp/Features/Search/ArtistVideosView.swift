@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 import Han1meShared
 
 /// Generic grid-layout list of search results, used as the destination for
@@ -12,8 +11,6 @@ import Han1meShared
 /// Two modes:
 /// - `.artist(name)` — runs `/search?query=<name>` and keeps exact artist
 ///   matches; used by artist cards to exclude title/tag keyword collisions.
-/// - `.subscribedArtist(name)` — runs `/subscriptions?query=<name>`; used by
-///   following cards because that endpoint returns the complete author list.
 /// - `.keyword(name)` — runs `/search?query=<name>`; used by tag entry points.
 /// - `.homeSection(request)` — lists videos for a home-section 更多 entry.
 struct ArtistVideosView: View {
@@ -27,7 +24,6 @@ struct ArtistVideosView: View {
 
     enum Mode {
         case artist(String)
-        case subscribedArtist(String)
         case keyword(String)
         case homeSection(SearchLaunchRequest)
     }
@@ -71,8 +67,6 @@ struct ArtistVideosView: View {
         switch mode {
         case .artist(let artistName):
             viewModel.searchArtist(artistName)
-        case .subscribedArtist(let artistName):
-            viewModel.searchSubscribedArtist(artistName)
         case .keyword(let keyword):
             viewModel.search(keyword: keyword, recordHistory: false)
         case .homeSection(let request):
@@ -105,7 +99,6 @@ struct ArtistVideosView: View {
                     load()
                 }
                 .buttonStyle(.borderedProminent)
-                CloudflareVerifyButton(errorMessage: message)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,24 +161,10 @@ struct ArtistVideosView: View {
         }
     }
 
-    private var coverLayout: VideoCoverLayout {
-        guard case .homeSection(let request) = mode,
-              request.sectionKey == "ecchiAnime",
-              !AppDomain.isAVSite else {
-            return .landscape
-        }
-        return .hanimePortrait
-    }
+    private var coverLayout: VideoCoverLayout { .landscape }
 
     private var gridColumns: [GridItem] {
-        if coverLayout == .hanimePortrait,
-           UIDevice.current.userInterfaceIdiom == .phone {
-            return Array(
-                repeating: GridItem(.flexible(minimum: 0), spacing: 10),
-                count: 3
-            )
-        }
-        return [GridItem(.adaptive(minimum: 160), spacing: 12)]
+        [GridItem(.adaptive(minimum: 160), spacing: 12)]
     }
 }
 

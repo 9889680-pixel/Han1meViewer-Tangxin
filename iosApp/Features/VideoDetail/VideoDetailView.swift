@@ -10,8 +10,6 @@ struct VideoDetailView: View {
     @StateObject private var commentViewModel: CommentViewModel
     @State private var selectedTab = VideoPageTab.introduction
     @State private var isPlayerFullscreen = false
-    @State private var pushedSeriesVideoCode: String?
-    @State private var isPushingSeriesVideo = false
     @State private var orientationWorkItem: DispatchWorkItem?
     @State private var hasOrientationLock = false
     /// Natural size of the loaded video (reported by KSPlayer the first time
@@ -41,18 +39,6 @@ struct VideoDetailView: View {
     var body: some View {
         content
             .logScreen("VideoDetail v=\(videoCode)")
-            .navigationDestination(
-                isPresented: $isPushingSeriesVideo
-            ) {
-                if let pushedSeriesVideoCode {
-                    VideoDetailView(
-                        videoCode: pushedSeriesVideoCode,
-                        videoFeature: videoFeature,
-                        commentFeature: commentFeature
-                    )
-                    .id(pushedSeriesVideoCode)
-                }
-            }
             // Navigation bar (and its system back button) is hidden the
             // whole time. The player draws its own floating back button
             // inside the controls overlay — that way show/hide of the
@@ -192,7 +178,6 @@ struct VideoDetailView: View {
                     viewModel.load(videoCode: videoCode)
                 }
                 .buttonStyle(.borderedProminent)
-                CloudflareVerifyButton(errorMessage: message)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -314,18 +299,8 @@ struct VideoDetailView: View {
                     snapshot: snapshot,
                     videoFeature: videoFeature,
                     commentFeature: commentFeature,
-                    isArtistActionRunning: viewModel.isActionRunning("artistSubscription"),
-                    onToggleArtistSubscription: { viewModel.toggleArtistSubscription(snapshot: snapshot) },
                     onToggleFavorite: { viewModel.toggleFavorite(snapshot: snapshot) },
-                    onSetMyListItem: { item, isSelected in
-                        viewModel.setMyListItem(snapshot: snapshot, item: item, isSelected: isSelected)
-                    },
                     onShowMessage: { viewModel.showActionMessage($0) },
-                    onOpenSeriesVideo: {
-                        guard !isPushingSeriesVideo else { return }
-                        pushedSeriesVideoCode = $0
-                        isPushingSeriesVideo = true
-                    },
                     showsRelated: showsRelated
                 )
                 .padding(.top, 16)

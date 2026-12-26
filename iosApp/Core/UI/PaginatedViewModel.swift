@@ -97,12 +97,10 @@ class PaginatedViewModel<S: PaginatedSnapshot>: ObservableObject {
                 }
             }
             do {
-                let snapshot = try await CloudflareRetryCenter.retryOnCloudflare { [weak self] in
-                    guard let self, self.requestGeneration == generation else { throw CancellationError() }
-                    return try await self.fetchPage(page: page, appendingTo: existing)
-                }
+                guard let self, self.requestGeneration == generation else { throw CancellationError() }
+                let snapshot = try await self.fetchPage(page: page, appendingTo: existing)
                 try Task.checkCancellation()
-                guard let self, self.requestGeneration == generation else { return }
+                guard self.requestGeneration == generation else { return }
                 self.state = .loaded(snapshot)
             } catch {
                 guard let self, self.requestGeneration == generation else { return }

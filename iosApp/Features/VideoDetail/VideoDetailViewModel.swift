@@ -12,7 +12,6 @@ final class VideoDetailViewModel: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published var actionMessage: VideoActionMessage?
-    @Published private(set) var runningActionIDs: Set<String> = []
 
     private let videoFeature: VideoFeature
     private var loadedVideoCode: String?
@@ -68,9 +67,7 @@ final class VideoDetailViewModel: ObservableObject {
         }
 
         do {
-            let snapshot = try await CloudflareRetryCenter.retryOnCloudflare(challengeURL: AppDomain.videoPageURL(code: videoCode)) {
-                try await self.videoFeature.loadVideo(videoCode: videoCode)
-            }
+            let snapshot = try await self.videoFeature.loadVideo(videoCode: videoCode)
             guard !Task.isCancelled, loadingVideoCode == videoCode else { return }
             loadedVideoCode = videoCode
             lastSavedPlaybackMillis = snapshot.playbackPositionMillis
@@ -110,10 +107,6 @@ final class VideoDetailViewModel: ObservableObject {
         }
     }
 
-    func isActionRunning(_ id: String) -> Bool {
-        runningActionIDs.contains(id)
-    }
-
     func showActionMessage(_ message: String, kind: VideoActionMessage.Kind = .info) {
         actionMessage = VideoActionMessage(message: message, kind: kind)
     }
@@ -138,65 +131,6 @@ final class VideoDetailViewModel: ObservableObject {
         let key = nextValue ? "video.action.favorite.added" : "video.action.favorite.removed"
         let symbol = nextValue ? "heart.fill" : "heart.slash.fill"
         showActionMessage(NSLocalizedString(key, comment: ""), kind: .success(systemImage: symbol))
-    }
-
-    func setMyListItem(snapshot: VideoDetailScreenSnapshot, item: VideoMyListRow, isSelected: Bool) {
-        guard snapshot.currentUserId != nil else {
-            showActionMessage(String(localized: "video.action.login_required"))
-            return
-        }
-        runAction(id: "myList-\(item.code)") {
-            try await self.videoFeature.setMyListItem(
-                listCode: item.code,
-                videoCode: snapshot.videoCode,
-                csrfToken: snapshot.csrfToken,
-                isSelected: isSelected
-            )
-            self.updateLoadedSnapshot { $0.updatingMyListItem(code: item.code, isSelected: isSelected) }
-            let key = isSelected ? "video.action.playlist.added" : "video.action.playlist.removed"
-            let symbol = isSelected ? "text.badge.checkmark" : "text.badge.minus"
-            self.showActionMessage(NSLocalizedString(key, comment: ""), kind: .success(systemImage: symbol))
-        }
-    }
-
-    func toggleArtistSubscription(snapshot: VideoDetailScreenSnapshot) {
-        guard let artist = snapshot.artist,
-              let userId = artist.subscriptionUserId,
-              let artistId = artist.subscriptionArtistId else {
-            showActionMessage(String(localized: "video.action.subscription.login_required"))
-            return
-        }
-        runAction(id: "artistSubscription") {
-            let nextValue = !artist.isSubscribed
-            try await self.videoFeature.setArtistSubscription(
-                userId: userId,
-                artistId: artistId,
-                csrfToken: snapshot.csrfToken,
-                isSubscribed: nextValue
-            )
-            self.updateLoadedSnapshot { $0.updatingArtistSubscription(isSubscribed: nextValue) }
-            let key = nextValue ? "video.action.subscription.added" : "video.action.subscription.removed"
-            let symbol = nextValue ? "person.badge.plus.fill" : "person.badge.minus.fill"
-            self.showActionMessage(NSLocalizedString(key, comment: ""), kind: .success(systemImage: symbol))
-        }
-    }
-
-    private func runAction(id: String, operation: @escaping () async throws -> Void) {
-        guard !runningActionIDs.contains(id) else { return }
-        runningActionIDs.insert(id)
-        Task { [weak self] in
-            guard let self else { return }
-            defer { runningActionIDs.remove(id) }
-            do {
-                try await operation()
-                AppLogger.log("action ok id=\(id)")
-            } catch {
-                AppLogger.log("action failed id=\(id): errorCode=\((error as NSError).code)")
-                let challengeURL = loadedVideoCode.flatMap { AppDomain.videoPageURL(code: $0) }
-                CloudflareChallengeCenter.requestChallengeIfNeeded(for: error, url: challengeURL)
-                actionMessage = VideoActionMessage(message: ErrorMessage.userFriendly(error), kind: .failure)
-            }
-        }
     }
 
     private func updateLoadedSnapshot(_ transform: (VideoDetailScreenSnapshot) -> VideoDetailScreenSnapshot) {

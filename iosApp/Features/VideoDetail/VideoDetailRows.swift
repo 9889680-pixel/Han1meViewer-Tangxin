@@ -5,20 +5,6 @@ struct VideoArtistRow: Hashable {
     let name: String
     let avatarUrl: String?
     let genre: String?
-    let isSubscribed: Bool
-    let subscriptionUserId: String?
-    let subscriptionArtistId: String?
-
-    func updatingSubscription(isSubscribed: Bool) -> VideoArtistRow {
-        VideoArtistRow(
-            name: name,
-            avatarUrl: avatarUrl,
-            genre: genre,
-            isSubscribed: isSubscribed,
-            subscriptionUserId: subscriptionUserId,
-            subscriptionArtistId: subscriptionArtistId
-        )
-    }
 }
 
 struct VideoPlaybackSourceRow: Identifiable, Hashable {
@@ -60,17 +46,5 @@ struct VideoRelatedRow: Identifiable {
                 return value
             }
             .joined(separator: " · ")
-    }
-}
-
-struct VideoMyListRow: Identifiable, Hashable {
-    let code: String
-    let title: String
-    let isSelected: Bool
-
-    var id: String { code }
-
-    func updatingSelection(_ isSelected: Bool) -> VideoMyListRow {
-        VideoMyListRow(code: code, title: title, isSelected: isSelected)
     }
 }
