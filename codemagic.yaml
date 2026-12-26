@@ -26,6 +26,14 @@ workflows:
           echo "JAVA_HOME=$JAVA_HOME"
           "$JAVA_HOME/bin/java" -version
           xcodegen generate
+      - name: Install Metal toolchain
+        script: |
+          set -euo pipefail
+          # Xcode 26 的 mac_mini_m2 镜像默认没有 Metal 工具链，KSPlayer 的着色器需要它
+          if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk iphoneos metal --version
       - name: Build unsigned IPA
         script: |
           set -euo pipefail

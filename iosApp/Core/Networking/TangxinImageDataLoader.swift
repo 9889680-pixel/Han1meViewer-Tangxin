@@ -49,8 +49,8 @@ final class TangxinImageDataLoader: DataLoading, @unchecked Sendable {
 
     func loadData(
         with request: URLRequest,
-        didReceiveData: @escaping @Sendable (Data, URLResponse) -> Void,
-        completion: @escaping @Sendable (Error?) -> Void
+        didReceiveData: @escaping (Data, URLResponse) -> Void,
+        completion: @escaping (Error?) -> Void
     ) -> Cancellable {
         guard TangxinBNCDecrypt.isBNC(request.url) else {
             return wrapped.loadData(with: request, didReceiveData: didReceiveData, completion: completion)
