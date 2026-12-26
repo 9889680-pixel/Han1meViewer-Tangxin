@@ -172,7 +172,7 @@ struct KSPlayerView: View {
             resumeSeconds: resumeSeconds,
             autoPlay: shouldAutoPlayCurrentSource ?? autoPlayOnEnter,
             playbackRate: savedPlaybackRate,
-            referer: AppDomain.currentHomeURL
+            referer: AppDomain.mediaReferer
         )
 
         // GeometryReader wraps KSVideoPlayer (alone, not the whole ZStack) so the
@@ -667,7 +667,7 @@ struct KSPlayerView: View {
                 resumeSeconds: current,
                 autoPlay: true,
                 playbackRate: savedPlaybackRate,
-                referer: AppDomain.currentHomeURL
+                referer: AppDomain.mediaReferer
             )
             layer.set(url: url, options: options)
             layer.play()

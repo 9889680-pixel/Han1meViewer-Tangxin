@@ -65,6 +65,13 @@ internal object TangxinConfig {
     const val SPLASH_SALT = "1f2b2cd0f9503f960c2ad3f0194b4175"
     const val SPLASH_AES_KEY = "8992d27bceae2962"
     const val SPLASH_AES_IV = "62233532ac9029c6"
+
+    /** 把设置里选的站点域名放到轮换顺序最前面（其余线路仍作为备用） */
+    fun hostsWithPrimary(primary: String?): List<String> {
+        val p = primary?.trim()?.lowercase().orEmpty()
+        if (p.isEmpty() || p !in apiHosts) return apiHosts
+        return listOf(p) + apiHosts.filter { it != p }
+    }
 }
 
 internal fun txNowMillis(): Long = Clock.System.now().toEpochMilliseconds()
@@ -175,7 +182,14 @@ internal class TangxinSession(private val client: HttpClient) {
  *  key = HMAC-SHA256("45f6af497734161d", hex(requestId))
  *  sign = md5(SALT|sessionId|requestId|time|host/txapi/path) + "_" + time
  */
-internal class TangxinApi(private val session: TangxinSession, private val client: HttpClient) {
+internal class TangxinApi(
+    private val session: TangxinSession,
+    private val client: HttpClient,
+    private val hosts: List<String> = TangxinConfig.apiHosts,
+) {
+    /** 当前优先使用的线路域名 */
+    val primaryHost: String get() = hosts.first()
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     suspend fun post(path: String, data: JsonElement?): JsonObject {
@@ -217,14 +231,15 @@ internal class TangxinApi(private val session: TangxinSession, private val clien
         val iv = txRandomBytes(16)
         val cipher = txAesCbcEncrypt(key, iv, gz)
         val body = iv + cipher
-        val sign = txMd5Hex(
-            TangxinConfig.SIGN_SALT + "|" + TangxinConfig.SESSION_ID + "|" + requestId + "|" + time + "|" +
-                TangxinConfig.SIGN_HOST + "/txapi/" + path
-        ) + "_" + time
 
         var lastError: Throwable? = null
-        for (host in TangxinConfig.apiHosts) {
+        for (host in hosts) {
             val url = "https://" + host + "/txapi/" + path
+            // 签名里的 uri 用本次实际请求的域名（与原糖心 App / 播放器一致）
+            val sign = txMd5Hex(
+                TangxinConfig.SIGN_SALT + "|" + TangxinConfig.SESSION_ID + "|" + requestId + "|" + time + "|" +
+                    host + "/txapi/" + path
+            ) + "_" + time
             try {
                 val resp = client.post(url) {
                     header("time", time.toString())
@@ -287,7 +302,7 @@ internal class TangxinApi(private val session: TangxinSession, private val clien
 }
 
 /** 创建糖心后端统一使用的 Ktor 客户端 + 会话 + 接口 */
-internal class TangxinBackend {
+internal class TangxinBackend(primaryHost: String? = null) {
     val client: HttpClient = HttpClient {
         install(HttpTimeout) {
             requestTimeoutMillis = 25_000
@@ -296,5 +311,5 @@ internal class TangxinBackend {
         }
     }
     val session = TangxinSession(client)
-    val api = TangxinApi(session, client)
+    val api = TangxinApi(session, client, TangxinConfig.hostsWithPrimary(primaryHost))
 }

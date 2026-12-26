@@ -73,7 +73,7 @@ class SharedAppEnvironment(
     private val searchHistoryStore = SearchHistoryStore(database)
     private val videoLanguageProvider: () -> String = { preferencesStore.videoLanguage.get() }
     // 糖心Vlog 后端：原 Han1meViewer 的 HTML 解析/接口全部替换为糖心 App 接口（txapi 加密协议）
-    private val tangxinBackend = TangxinBackend()
+    private val tangxinBackend = TangxinBackend(primaryHost = Url(baseUrl).host)
     private val homeRepository: HomeRepository = TangxinHomeRepository(tangxinBackend.api)
     private val followingRepository: FollowingRepository = TangxinEmptyFollowingRepository()
     private val searchRepository: SearchRepository = TangxinSearchRepository(tangxinBackend.api)

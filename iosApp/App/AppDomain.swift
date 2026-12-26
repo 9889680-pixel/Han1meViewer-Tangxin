@@ -11,14 +11,24 @@ enum AppDomain {
     static let customMirrorSiteKey = "custom_mirror_site"
     static let appendCustomMirrorPathKey = "append_custom_mirror_path"
 
+    /// 糖心Vlog 的 7 条接口线路（与原糖心 App「站点域名」一致）
     static let options: [(host: String, url: String, suffix: LocalizedStringKey)] = [
-        ("hanime1.me", "https://hanime1.me", "默认"),
-        ("hanime1.com", "https://hanime1.com", "备用"),
-        ("hanimeone.me", "https://hanimeone.me", "备用"),
-        ("javchu.com", "https://javchu.com", "AV"),
+        ("api.0yhxyky2v099lb9.com", "https://api.0yhxyky2v099lb9.com", "默认线路"),
+        ("w5r.ogrj4sml9o.com", "https://w5r.ogrj4sml9o.com", "线路 2"),
+        ("voi.w9xntvyv4y.com", "https://voi.w9xntvyv4y.com", "线路 3"),
+        ("vtd.mjjvv8hckz.com", "https://vtd.mjjvv8hckz.com", "线路 4"),
+        ("2uo.37qq1vajex.com", "https://2uo.37qq1vajex.com", "线路 5"),
+        ("jnd.hkcch70le4.com", "https://jnd.hkcch70le4.com", "线路 6"),
+        ("k0f.55txli9922.com", "https://k0f.55txli9922.com", "线路 7"),
     ]
 
-    static let defaultBaseURL = "https://hanime1.me"
+    static let defaultBaseURL = "https://api.0yhxyky2v099lb9.com"
+
+    /// 糖心Vlog 官网
+    static let officialSiteURL = "https://tx01.me"
+
+    /// 糖心 App 原生播放器请求视频时带的 Referer（反编译 main.dart.js 中的 $.cLu）
+    static let mediaReferer = "http://www.qq.com"
 
     static var selectedPresetURL: String {
         let defaults = UserDefaults.standard
@@ -75,7 +85,7 @@ enum AppDomain {
     }
 
     static var currentHost: String {
-        URLComponents(string: currentHomeURL)?.host?.lowercased() ?? "hanime1.me"
+        URLComponents(string: currentHomeURL)?.host?.lowercased() ?? "api.0yhxyky2v099lb9.com"
     }
 
     static var isAVSite: Bool {

@@ -86,6 +86,19 @@ private fun txFmtDuration(raw: String?): String? {
     return if (h > 0) "$h:${p(m)}:${p(s)}" else "${p(m)}:${p(s)}"
 }
 
+private val TX_HTTP_PREFIX = Regex("^https?://", RegexOption.IGNORE_CASE)
+
+/**
+ * 与原糖心 App 播放器一致的相对地址解析：
+ * 已带 http(s) 的原样返回；以 / 开头的拼到当前接口域名根；其余相对路径拼到 `https://<域名>/txapi/` 下。
+ */
+internal fun txNormalizeMediaUrl(raw: String, host: String = TangxinConfig.SIGN_HOST): String {
+    val u = raw.trim()
+    if (TX_HTTP_PREFIX.containsMatchIn(u)) return u
+    val origin = "https://" + host
+    return if (u.startsWith("/")) origin + u else origin + "/txapi/" + u
+}
+
 private fun txContentType(url: String): String {
     val path = url.substringBefore('?').lowercase()
     return when {
@@ -248,7 +261,7 @@ internal class TangxinVideoRepository(private val api: TangxinApi) : VideoReposi
 
         val rawSources = (d["play_links"] as? JsonArray)?.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
-            val url = o.txt("m3u8_url") ?: o.txt("url") ?: return@mapNotNull null
+            val url = txNormalizeMediaUrl(o.txt("m3u8_url") ?: o.txt("url") ?: return@mapNotNull null, api.primaryHost)
             PlaybackSource(
                 label = o.txt("name") ?: "线路",
                 url = url,

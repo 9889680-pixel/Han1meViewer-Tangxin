@@ -39,7 +39,7 @@ enum TangxinBNCDecrypt {
     }
 }
 
-/// 包一层 Nuke 默认 DataLoader：`.bnc` 图片下载后解密再交给解码器，其余请求原样透传。
+/// 包一层 Nuke 默认 DataLoader：`.bnc` 图片下载后整体解密再交给解码器，其余请求原样透传。
 final class TangxinImageDataLoader: DataLoading, @unchecked Sendable {
     private let wrapped: DataLoader
 
@@ -55,14 +55,43 @@ final class TangxinImageDataLoader: DataLoading, @unchecked Sendable {
         guard TangxinBNCDecrypt.isBNC(request.url) else {
             return wrapped.loadData(with: request, didReceiveData: didReceiveData, completion: completion)
         }
+        // Nuke 的 DataLoader 会按 URLSession 分片多次回调 didReceiveData，
+        // 必须把分片全部收齐后再整体解密，否则只有第一片能解出来（封面显示一半灰色）。
+        let buffer = TangxinChunkBuffer()
         return wrapped.loadData(with: request) { data, response in
-            if let plain = TangxinBNCDecrypt.decrypt(data) {
-                didReceiveData(plain, response)
-            } else {
-                didReceiveData(data, response)
-            }
+            buffer.append(data, response: response)
         } completion: { error in
-            completion(error)
+            if let error {
+                completion(error)
+                return
+            }
+            guard let snapshot = buffer.snapshot() else {
+                completion(URLError(.zeroByteResource))
+                return
+            }
+            let plain = TangxinBNCDecrypt.decrypt(snapshot.data) ?? snapshot.data
+            didReceiveData(plain, snapshot.response)
+            completion(nil)
         }
+    }
+}
+
+private final class TangxinChunkBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var response: URLResponse?
+
+    func append(_ chunk: Data, response: URLResponse) {
+        lock.lock()
+        defer { lock.unlock() }
+        data.append(chunk)
+        self.response = response
+    }
+
+    func snapshot() -> (data: Data, response: URLResponse)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let response else { return nil }
+        return (data, response)
     }
 }

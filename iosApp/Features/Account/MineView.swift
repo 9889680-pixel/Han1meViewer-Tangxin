@@ -44,13 +44,8 @@ struct MineView: View {
                         .disabled(viewModel.isCheckingLogin)
                     } else {
                         NavigationLink {
-                            LoginView(
-                                webLoginFeature: webLoginFeature,
-                                onLoginSuccess: {
-                                    viewModel.markLoggedIn()
-                                    activeAlert = .loginSuccess
-                                }
-                            )
+                            // 糖心接口用内置 Token，不走网页登录
+                            TangxinAccountView()
                         } label: {
                             MineAccountRow(
                                 isLoggedIn: false,
