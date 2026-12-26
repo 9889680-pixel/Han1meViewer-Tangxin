@@ -67,16 +67,6 @@ struct MineView: View {
 
                 Section("我的列表") {
                     NavigationLink {
-                        UserVideoListView(
-                            title: String(localized: "稍后观看"),
-                            emptyMessage: String(localized: "暂无稍后观看"),
-                            feature: environment.watchLaterFeature(),
-                            environment: environment
-                        )
-                    } label: {
-                        MineMenuRow(title: "稍后观看", systemImage: "clock")
-                    }
-                    NavigationLink {
                         FavoritesView(environment: environment, hidesTabBar: true)
                     } label: {
                         MineMenuRow(title: "收藏影片", systemImage: "heart")

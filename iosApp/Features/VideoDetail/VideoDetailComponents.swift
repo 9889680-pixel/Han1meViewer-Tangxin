@@ -9,7 +9,6 @@ struct AndroidStyleIntroduction: View {
     let isArtistActionRunning: Bool
     let onToggleArtistSubscription: () -> Void
     let onToggleFavorite: () -> Void
-    let onToggleWatchLater: () -> Void
     let onSetMyListItem: (VideoMyListRow, Bool) -> Void
     let onShowMessage: (String) -> Void
     let onOpenSeriesVideo: (String) -> Void
@@ -37,7 +36,6 @@ struct AndroidStyleIntroduction: View {
             ActionButtonRow(
                 snapshot: snapshot,
                 onToggleFavorite: onToggleFavorite,
-                onToggleWatchLater: onToggleWatchLater,
                 onSetMyListItem: onSetMyListItem,
                 onShowMessage: onShowMessage,
                 onDownload: { source in
@@ -211,7 +209,6 @@ private struct ExpandableDescription: View {
 private struct ActionButtonRow: View {
     let snapshot: VideoDetailScreenSnapshot
     let onToggleFavorite: () -> Void
-    let onToggleWatchLater: () -> Void
     let onSetMyListItem: (VideoMyListRow, Bool) -> Void
     let onShowMessage: (String) -> Void
     let onDownload: (VideoPlaybackSourceRow) -> Void
@@ -230,7 +227,6 @@ private struct ActionButtonRow: View {
     var body: some View {
         HStack(spacing: 6) {
             LabelButton(title: snapshot.isFav ? "已收藏" : "收藏", systemImage: snapshot.isFav ? "heart.fill" : "heart", action: onToggleFavorite)
-            LabelButton(title: snapshot.isWatchLater ? "已稍后" : "稍后观看", systemImage: "text.badge.plus", action: onToggleWatchLater)
             LabelButton(title: "更多", systemImage: "ellipsis.circle") { isShowingMoreActions = true }
             LabelButton(title: "分享", systemImage: "square.and.arrow.up") {
                 if videoURL != nil { isShowingShareSheet = true }

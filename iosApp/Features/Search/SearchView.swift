@@ -1,114 +1,113 @@
 import SwiftUI
-import UIKit
 import Han1meShared
 
-struct SearchView: View {
+/// SwiftUI content hosted inside `SearchHostController`'s UIKit navigation
+/// controller. The search text field itself is the native `UISearchController`
+/// search bar (Aidoku-style) so tapping the iOS 26 search tab expands the tab
+/// bar, focuses the field and brings up the keyboard immediately.
+struct SearchContentView: View {
     @AppStorage(VideoCardGridPreference.key) private var videoGridColumns = VideoCardGridPreference.automatic
-    @State private var keyword = ""
     @StateObject private var viewModel: SearchViewModel
-    @Binding private var launchRequest: SearchLaunchRequest?
+    @ObservedObject private var pageModel: SearchPageModel
+    @ObservedObject private var navigationModel: AppNavigationModel
+    @State private var path = NavigationPath()
     private let videoFeature: VideoFeature
     private let commentFeature: CommentFeature
-    private let focusSignal: UUID
-    @FocusState private var isSearchFieldFocused: Bool
+    private let onNavigationDepthChange: (Bool) -> Void
 
     init(
         environment: SharedAppEnvironment,
-        launchRequest: Binding<SearchLaunchRequest?> = .constant(nil),
-        focusSignal: UUID = UUID()
+        pageModel: SearchPageModel,
+        navigationModel: AppNavigationModel,
+        onNavigationDepthChange: @escaping (Bool) -> Void
     ) {
         self.videoFeature = environment.videoFeature()
         self.commentFeature = environment.commentFeature()
-        _launchRequest = launchRequest
-        self.focusSignal = focusSignal
+        self.onNavigationDepthChange = onNavigationDepthChange
+        _pageModel = ObservedObject(wrappedValue: pageModel)
+        _navigationModel = ObservedObject(wrappedValue: navigationModel)
         _viewModel = StateObject(wrappedValue: SearchViewModel(searchFeature: environment.searchFeature()))
     }
 
     var body: some View {
-        CompatibleNavigationStack {
-            VStack(spacing: 0) {
-                searchField
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        NavigationStack(path: $path) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Outer UIKit navigation bar owns the title and search field;
+                // hide the inner SwiftUI navigation bar on the search root.
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: SearchRoute.self) { route in
+                    switch route {
+                    case .video(let videoCode):
+                        VideoDetailView(
+                            videoCode: videoCode,
+                            videoFeature: videoFeature,
+                            commentFeature: commentFeature
+                        )
+                    }
+                }
+        }
+        .logScreen("Search")
+        .onAppear {
+            // Settings can clear history while this tab retains its model.
+            if case .idle = viewModel.state {
+                viewModel.loadHistory()
             }
-            .navigationTitle("搜索")
-            .logScreen("Search")
-            .onAppear {
-                // Settings can clear history while this tab retains its model.
+            consumeLaunchRequestIfNeeded()
+        }
+        .onValueChange(of: pageModel.submitToken) { _ in
+            performSearch()
+        }
+        .onValueChange(of: pageModel.historyToken) { _ in
+            viewModel.showHistory()
+        }
+        .onValueChange(of: pageModel.popToken) { _ in
+            popToRoot()
+        }
+        .onValueChange(of: pageModel.keyword) { newValue in
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
                 if case .idle = viewModel.state {
-                    viewModel.loadHistory()
-                }
-                consumeLaunchRequestIfNeeded()
-                requestSearchFocus()
-            }
-            .onValueChange(of: launchRequest?.id) { _ in
-                consumeLaunchRequestIfNeeded()
-            }
-            .onValueChange(of: focusSignal) { _ in
-                requestSearchFocus()
-            }
-        }
-    }
-
-    // MARK: - 搜索输入框（无筛选，点底栏搜索立即聚焦）
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.body.weight(.medium))
-                .foregroundStyle(.secondary)
-
-            TextField("搜索影片、标签或作者", text: $keyword)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($isSearchFieldFocused)
-                .onSubmit {
-                    submitSearch()
-                }
-
-            if !keyword.isEmpty {
-                Button {
-                    keyword = ""
+                    // Already showing history.
+                } else {
                     viewModel.showHistory()
-                    requestSearchFocus()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .background(Color(.systemBackground))
+        .onValueChange(of: navigationModel.searchLaunchRequest?.id) { _ in
+            consumeLaunchRequestIfNeeded()
+        }
+        .onValueChange(of: path.count) { newCount in
+            onNavigationDepthChange(newCount > 0)
+        }
     }
 
-    private func submitSearch() {
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func performSearch() {
+        let trimmed = pageModel.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             viewModel.showHistory()
             return
         }
-        viewModel.search(keyword: keyword)
+        viewModel.search(keyword: pageModel.keyword)
     }
 
-    /// 让搜索输入框立刻成为第一响应者并弹出键盘
-    private func requestSearchFocus() {
-        isSearchFieldFocused = false
-        DispatchQueue.main.async {
-            self.isSearchFieldFocused = true
+    private func popToRoot() {
+        guard !path.isEmpty else { return }
+        path = NavigationPath()
+        onNavigationDepthChange(false)
+    }
+
+    private func consumeLaunchRequestIfNeeded() {
+        guard let request = navigationModel.searchLaunchRequest else {
+            return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            self.isSearchFieldFocused = true
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            self.isSearchFieldFocused = true
+        navigationModel.searchLaunchRequest = nil
+        if let requestKeyword = request.keyword {
+            pageModel.setKeyword(requestKeyword)
+            viewModel.search(keyword: requestKeyword, recordHistory: false)
+        } else {
+            pageModel.setKeyword("")
+            viewModel.openHomeSection(request)
         }
     }
 
@@ -135,7 +134,7 @@ struct SearchView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 Button("重试") {
-                    viewModel.search(keyword: keyword)
+                    viewModel.search(keyword: pageModel.keyword)
                 }
                 .buttonStyle(.borderedProminent)
                 CloudflareVerifyButton(errorMessage: message)
@@ -180,8 +179,8 @@ struct SearchView: View {
                         VStack(spacing: 0) {
                             ForEach(viewModel.history) { item in
                                 Button {
-                                    keyword = item.keyword
-                                    viewModel.restoreFromHistory(item)
+                                    pageModel.setKeyword(item.keyword)
+                                    pageModel.submit()
                                 } label: {
                                     HStack {
                                         Image(systemName: "clock.arrow.circlepath")
@@ -210,20 +209,6 @@ struct SearchView: View {
                 .background(Color(.systemBackground))
             }
         }
-    }
-
-    private func consumeLaunchRequestIfNeeded() {
-        guard let request = launchRequest else {
-            return
-        }
-        keyword = ""
-        if let requestKeyword = request.keyword {
-            keyword = requestKeyword
-            viewModel.search(keyword: requestKeyword, recordHistory: false)
-        } else {
-            viewModel.openHomeSection(request)
-        }
-        launchRequest = nil
     }
 
     private func resultList(snapshot: SearchScreenSnapshot) -> some View {
@@ -292,8 +277,8 @@ struct SearchView: View {
             Text("结果")
             Spacer()
             Button {
-                keyword = ""
-                viewModel.showHistory()
+                pageModel.setKeyword("")
+                pageModel.showHistory()
             } label: {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.subheadline.weight(.semibold))
@@ -308,13 +293,7 @@ struct SearchView: View {
         _ video: SearchVideoRow,
         @ViewBuilder label: @escaping () -> Label
     ) -> some View {
-        NavigationLink {
-            VideoDetailView(
-                videoCode: video.videoCode,
-                videoFeature: videoFeature,
-                commentFeature: commentFeature
-            )
-        } label: {
+        NavigationLink(value: SearchRoute.video(code: video.videoCode)) {
             label()
         }
         .onAppear {
@@ -337,4 +316,8 @@ struct SearchView: View {
             }
         )
     }
+}
+
+enum SearchRoute: Hashable {
+    case video(code: String)
 }

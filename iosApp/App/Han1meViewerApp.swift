@@ -12,56 +12,8 @@ struct Han1meViewerApp: App {
         baseUrl: AppDomain.currentBaseURL,
         homeUrl: AppDomain.currentHomeURL
     )
-    @StateObject private var homeTabBarVisibility = TabBarVisibilityController()
-    @StateObject private var historyTabBarVisibility = TabBarVisibilityController()
-    @StateObject private var favoritesTabBarVisibility = TabBarVisibilityController()
-    @StateObject private var mineTabBarVisibility = TabBarVisibilityController()
-    @StateObject private var searchTabBarVisibility = TabBarVisibilityController()
-    @State private var selectedTab: MainTab = .home
-    @State private var searchLaunchRequest: SearchLaunchRequest?
+    @StateObject private var navigationModel = AppNavigationModel()
     @State private var deepLinkedVideo: DeepLinkedVideo?
-    /// 每次点底栏搜索按钮都换一个新值，SearchView 收到后立刻聚焦输入框弹出键盘
-    @State private var searchFocusSignal = UUID()
-    /// Per-tab "pop to root" signal. Tapping ANY tab — including the
-    /// currently selected one — bumps that tab's signal, which a hidden
-    /// helper (PopToRootOnSignal) inside that tab observes and uses to
-    /// pop the enclosing UINavigationController back to its root view
-    /// controller. Pushed sub-pages (e.g. VideoDetailView) are deinit'd
-    /// and their resources released; the tab's root view itself is NOT
-    /// rebuilt.
-    @State private var homeTabPopSignal = UUID()
-    @State private var historyTabPopSignal = UUID()
-    @State private var favoritesTabPopSignal = UUID()
-    @State private var mineTabPopSignal = UUID()
-    @State private var searchTabPopSignal = UUID()
-
-    /// Binding wrapper around `selectedTab`. SwiftUI calls `.set` even
-    /// when the user taps the already-selected tab, so we use this to
-    /// detect every tab-tap and bump that tab's pop signal regardless
-    /// of whether selection actually changed.
-    private var tabSelection: Binding<MainTab> {
-        Binding(
-            get: { selectedTab },
-            set: { newValue in
-                bumpPopSignal(for: newValue)
-                selectedTab = newValue
-            }
-        )
-    }
-
-    private func bumpPopSignal(for tab: MainTab) {
-        switch tab {
-        case .home:      homeTabPopSignal = UUID()
-        case .history:   historyTabPopSignal = UUID()
-        case .favorites: favoritesTabPopSignal = UUID()
-        case .mine:      mineTabPopSignal = UUID()
-        case .search:
-            searchFocusSignal = UUID()
-            if #unavailable(iOS 26.0) {
-                searchTabPopSignal = UUID()
-            }
-        }
-    }
 
     init() {
         CrashReporter.install()
@@ -86,9 +38,8 @@ struct Han1meViewerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            rootView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Paint the entire scene, but let controls respect its safe areas.
+            AppTabBarHost(environment: sharedEnvironment, navigationModel: navigationModel)
+                .ignoresSafeArea()
                 .background(Color(uiColor: .systemBackground).ignoresSafeArea())
                 .environment(\.searchFeature, sharedEnvironment.searchFeature())
                 .onAppear {
@@ -122,112 +73,6 @@ struct Han1meViewerApp: App {
         }
     }
 
-    @ViewBuilder
-    private var rootView: some View {
-        if #available(iOS 26.0, *) {
-            modernTabView
-        } else {
-            legacyTabView
-        }
-    }
-
-    @available(iOS 26.0, *)
-    private var modernTabView: some View {
-        TabView(selection: tabSelection) {
-            Tab("首页", systemImage: "house.fill", value: MainTab.home) {
-                HomeView(environment: sharedEnvironment)
-                    .environment(\.tabBarVisibility, homeTabBarVisibility)
-                    .popsToRootWhen(signal: homeTabPopSignal)
-            }
-
-            Tab("历史", systemImage: "clock.fill", value: MainTab.history) {
-                HistoryTabView(environment: sharedEnvironment)
-                    .environment(\.tabBarVisibility, historyTabBarVisibility)
-                    .popsToRootWhen(signal: historyTabPopSignal)
-            }
-
-            Tab("收藏", systemImage: "heart.fill", value: MainTab.favorites) {
-                FavoritesTabView(environment: sharedEnvironment)
-                    .environment(\.tabBarVisibility, favoritesTabBarVisibility)
-                    .popsToRootWhen(signal: favoritesTabPopSignal)
-            }
-
-            Tab("我的", systemImage: "person.crop.circle.fill", value: MainTab.mine) {
-                MineView(environment: sharedEnvironment)
-                    .environment(\.tabBarVisibility, mineTabBarVisibility)
-                    .popsToRootWhen(signal: mineTabPopSignal)
-            }
-
-            // iOS 26 原生行为：role 为 .search 的 Tab 会显示成底栏右侧独立的圆形搜索按钮，
-            // 与首页/历史/收藏/我的胶囊标签并排（对齐参考布局）。
-            Tab("搜索", systemImage: "magnifyingglass", value: MainTab.search, role: .search) {
-                // NOTE: no .popsToRootWhen here. The PopToRootOnSignal helper
-                // is a .background(UIViewControllerRepresentable) which, on the
-                // iOS 26 search-role tab, disrupts the system's integrated
-                // search-field layout (the search box renders wrong).
-                SearchView(
-                    environment: sharedEnvironment,
-                    launchRequest: $searchLaunchRequest,
-                    focusSignal: searchFocusSignal
-                )
-                .environment(\.tabBarVisibility, searchTabBarVisibility)
-            }
-        }
-        .tint(.red)
-        // Keep the tab bar fully expanded while scrolling (do NOT collapse
-        // it into the minimized pill on scroll-down) per user preference.
-        .tabBarMinimizeBehavior(.never)
-    }
-
-    private var legacyTabView: some View {
-        TabView(selection: tabSelection) {
-            HomeView(environment: sharedEnvironment)
-                .environment(\.tabBarVisibility, homeTabBarVisibility)
-                .popsToRootWhen(signal: homeTabPopSignal)
-                .tabItem {
-                    Label("首页", systemImage: "house")
-                }
-                .tag(MainTab.home)
-
-            HistoryTabView(environment: sharedEnvironment)
-                .environment(\.tabBarVisibility, historyTabBarVisibility)
-                .popsToRootWhen(signal: historyTabPopSignal)
-                .tabItem {
-                    Label("历史", systemImage: "clock")
-                }
-                .tag(MainTab.history)
-
-            FavoritesTabView(environment: sharedEnvironment)
-                .environment(\.tabBarVisibility, favoritesTabBarVisibility)
-                .popsToRootWhen(signal: favoritesTabPopSignal)
-                .tabItem {
-                    Label("收藏", systemImage: "heart")
-                }
-                .tag(MainTab.favorites)
-
-            MineView(environment: sharedEnvironment)
-                .environment(\.tabBarVisibility, mineTabBarVisibility)
-                .popsToRootWhen(signal: mineTabPopSignal)
-                .tabItem {
-                    Label("我的", systemImage: "person.crop.circle")
-                }
-                .tag(MainTab.mine)
-
-            SearchView(
-                environment: sharedEnvironment,
-                launchRequest: $searchLaunchRequest,
-                focusSignal: searchFocusSignal
-            )
-            .environment(\.tabBarVisibility, searchTabBarVisibility)
-            .popsToRootWhen(signal: searchTabPopSignal)
-            .tabItem {
-                Label("搜索", systemImage: "magnifyingglass")
-            }
-            .tag(MainTab.search)
-        }
-        .tint(.red)
-    }
-
     private func handleDeepLink(_ url: URL) {
         if let videoCode = DeepLinkParser.videoCode(from: url) {
             deepLinkedVideo = DeepLinkedVideo(videoCode: videoCode)
@@ -240,18 +85,8 @@ struct Han1meViewerApp: App {
     }
 
     private func openSearch(keyword: String) {
-        searchLaunchRequest = SearchLaunchRequest(sectionKey: "keyword", sectionTitle: keyword, keyword: keyword)
-        searchFocusSignal = UUID()
-        selectedTab = .search
+        navigationModel.openSearch(keyword: keyword)
     }
-}
-
-private enum MainTab: Hashable {
-    case home
-    case history
-    case favorites
-    case mine
-    case search
 }
 
 private struct DeepLinkedVideo: Identifiable {

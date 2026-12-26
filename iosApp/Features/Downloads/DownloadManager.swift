@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Han1meShared
 
@@ -21,8 +22,12 @@ final class DownloadManager: NSObject, ObservableObject {
     private let coverLoader = DownloadCoverLoader()
     private let urlRefresher = DownloadURLRefresher()
 
-    /// videoCode|quality -> in-flight task.
+    /// videoCode|quality -> in-flight task (progressive direct downloads).
     private var activeTasks: [String: URLSessionDownloadTask] = [:]
+    /// videoCode|quality -> in-flight HLS offline download task.
+    private var activeHLSTasks: [String: AVAssetDownloadTask] = [:]
+    /// videoCode|quality -> latest HLS download progress (0...1).
+    private var hlsProgress: [String: Double] = [:]
     /// Per-item generation counter incremented on enqueue/pause/resume/delete
     /// so async `cancel(byProducingResumeData:)` callbacks never overwrite a
     /// newer action for the same `(videoCode, quality)`.
@@ -53,6 +58,19 @@ final class DownloadManager: NSObject, ObservableObject {
     /// delegate can only reach them through the manager's `@MainActor`
     /// handler methods below.
     private lazy var sessionDelegate = DownloadSessionDelegate(manager: self)
+    private lazy var hlsSessionDelegate = HLSDownloadSessionDelegate(manager: self)
+
+    /// HLS offline download session. 糖心播放地址是 m3u8，必须交给
+    /// AVAssetDownloadTask 下载离线资源，直接 URLSession 只能拿到 m3u8 文本。
+    private lazy var hlsSession: AVAssetDownloadURLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: "com.yenaly.han1meviewer.hls.download")
+        config.sessionSendsLaunchEvents = true
+        return AVAssetDownloadURLSession(
+            configuration: config,
+            assetDownloadDelegate: hlsSessionDelegate,
+            delegateQueue: nil
+        )
+    }()
 
     private lazy var session: URLSession = {
         // FIX: previously URLSessionConfiguration.background(withIdentifier:),
@@ -87,6 +105,10 @@ final class DownloadManager: NSObject, ObservableObject {
         self.store = environment.downloadStore()
         urlRefresher.configure(videoFeature: environment.videoFeature())
         guard let store = self.store else { return }
+        // 清掉上次进程遗留/系统恢复的后台 HLS 任务，统一按数据库状态重新排队。
+        hlsSession.getAllTasks { tasks in
+            tasks.forEach { $0.cancel() }
+        }
         let rows = store.all()
         // Anything left 'downloading' in the DB at cold launch has no live
         // foreground URLSession task; reset to queued before scheduling.
@@ -117,10 +139,15 @@ final class DownloadManager: NSObject, ObservableObject {
         if let active = activeTasks.removeValue(forKey: key) {
             active.cancel()
         }
+        if let activeHLS = activeHLSTasks.removeValue(forKey: key) {
+            activeHLS.cancel()
+        }
         refetchCounts[key] = nil
         lastProgressPersistTime[key] = nil
         let resumeURL = DownloadFileStore.resumeDataURL(videoCode: videoCode, quality: quality)
         try? FileManager.default.removeItem(at: resumeURL)
+        DownloadFileStore.removeHLSAsset(videoCode: videoCode, quality: quality)
+        hlsProgress[key] = nil
         let localPath = DownloadFileStore.videoURL(videoCode: videoCode, quality: quality).path
         // Already present? Re-queue it (e.g. retry a failed one).
         let existing = store.find(videoCode: videoCode, quality: quality)
@@ -177,6 +204,13 @@ final class DownloadManager: NSObject, ObservableObject {
         let generation = (itemGenerations[key] ?? 0) + 1
         itemGenerations[key] = generation
         lastProgressPersistTime[key] = nil
+        if let hlsTask = activeHLSTasks.removeValue(forKey: key) {
+            hlsProgress[key] = nil
+            setState(item, .paused)
+            startNextIfPossible()
+            hlsTask.cancel()
+            return
+        }
         guard let task = activeTasks.removeValue(forKey: key) else {
             setState(item, .paused)
             return
@@ -207,6 +241,10 @@ final class DownloadManager: NSObject, ObservableObject {
         if let task = activeTasks.removeValue(forKey: item.id) {
             task.cancel()
         }
+        if let hlsTask = activeHLSTasks.removeValue(forKey: item.id) {
+            hlsTask.cancel()
+        }
+        hlsProgress[item.id] = nil
         refetchCounts[item.id] = nil
         lastProgressPersistTime[item.id] = nil
         lastSavedPlaybackMillis[item.id] = nil
@@ -215,6 +253,7 @@ final class DownloadManager: NSObject, ObservableObject {
         let videoCode = item.videoCode
         let quality = item.quality
         let fm = FileManager.default
+        DownloadFileStore.removeHLSAsset(videoCode: videoCode, quality: quality)
         try? fm.removeItem(at: DownloadFileStore.resumeDataURL(videoCode: videoCode, quality: quality))
         try? fm.removeItem(at: DownloadFileStore.coverURL(videoCode: videoCode, quality: quality))
         let videoURL = DownloadFileStore.videoURL(videoCode: videoCode, quality: quality)
@@ -238,11 +277,12 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private func startNextIfPossible() {
         guard let store else { return }
-        while activeTasks.count < maxConcurrent {
+        while activeTasks.count + activeHLSTasks.count < maxConcurrent {
             // Pick the oldest queued row that isn't already active.
+            let activeKeys = Set(activeTasks.keys).union(activeHLSTasks.keys)
             guard let next = DownloadScheduler.nextQueuedItem(
                 from: store.all(),
-                excluding: Set(activeTasks.keys)
+                excluding: activeKeys
             ) else { return }
             start(next)
         }
@@ -259,13 +299,51 @@ final class DownloadManager: NSObject, ObservableObject {
                 reloadItems()
                 return
             }
+            if DownloadFileStore.isHLSURL(url) {
+                startHLS(item, url: url)
+                return
+            }
             var request = URLRequest(url: url)
-            DownloadRequestHeaders.apply(to: &request)
+            DownloadRequestHeaders.applyMedia(to: &request)
             task = session.downloadTask(with: request)
         }
         task.taskDescription = key
         activeTasks[key] = task
         store?.updateState(videoCode: item.videoCode, quality: item.quality, state: Int32(DownloadState.downloading.rawValue))
+        reloadItems()
+        task.resume()
+    }
+
+    /// 启动 HLS 离线下载。系统负责拉取 m3u8 / 分片 / AES 解密并生成 .movpkg，
+    /// 完成后通过 `handleHLSCompletion` 记录系统提供的位置。
+    private func startHLS(_ item: DownloadItem, url: URL) {
+        let key = "\(item.videoCode)|\(item.quality)"
+        let asset = AVURLAsset(
+            url: url,
+            options: ["AVURLAssetHTTPHeaderFieldsKey": DownloadRequestHeaders.mediaHeaders]
+        )
+        let assetTitle = "tx-\(UUID().uuidString.prefix(8))"
+        guard let task = hlsSession.makeAssetDownloadTask(
+            asset: asset,
+            assetTitle: assetTitle,
+            assetArtworkData: nil,
+            options: nil
+        ) else {
+            AppLogger.log("download hls task create failed v=\(item.videoCode) q=\(item.quality)")
+            store?.updateState(videoCode: item.videoCode, quality: item.quality, state: Int32(DownloadState.failed.rawValue))
+            reloadItems()
+            return
+        }
+        task.taskDescription = key
+        activeHLSTasks[key] = task
+        hlsProgress[key] = 0
+        store?.updateProgress(
+            videoCode: item.videoCode,
+            quality: item.quality,
+            downloadedBytes: 0,
+            totalBytes: 0,
+            state: Int32(DownloadState.downloading.rawValue)
+        )
         reloadItems()
         task.resume()
     }
@@ -294,15 +372,13 @@ final class DownloadManager: NSObject, ObservableObject {
             $0.state == Int32(DownloadState.finished.rawValue) && $0.totalBytes <= 0
         }
         guard !missingSize.isEmpty else { return }
-        let entries = missingSize.map {
-            ($0.videoCode, $0.quality, DownloadFileStore.videoURL(videoCode: $0.videoCode, quality: $0.quality))
-        }
+        let entries = missingSize.map { ($0.videoCode, $0.quality) }
         Task { [weak self] in
             let sizes = await Task.detached(priority: .utility) {
-                entries.compactMap { code, quality, url -> (String, String, Int64)? in
-                    guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                entries.compactMap { code, quality -> (String, String, Int64)? in
+                    guard let size = DownloadFileStore.installedVideoSize(videoCode: code, quality: quality),
                           size > 0 else { return nil }
-                    return (code, quality, Int64(size))
+                    return (code, quality, size)
                 }
             }.value
             guard let self, let store = self.store else { return }
@@ -348,6 +424,7 @@ final class DownloadManager: NSObject, ObservableObject {
             let freshURL = try? await urlRefresher.freshURL(videoCode: videoCode, quality: quality)
             // A pause, deletion or new transfer may have happened during the lookup.
             guard activeTasks[key] == nil,
+                  activeHLSTasks[key] == nil,
                   store.find(videoCode: videoCode, quality: quality)?.state == Int32(DownloadState.downloading.rawValue)
             else { return }
             if let freshURL {
@@ -374,7 +451,8 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private func applyRows(_ rows: [DownloadItem]) {
         items = rows.map { row in
-            DownloadUIItem(
+            let key = "\(row.videoCode)|\(row.quality)"
+            return DownloadUIItem(
                 videoCode: row.videoCode,
                 quality: row.quality,
                 title: row.title,
@@ -383,7 +461,8 @@ final class DownloadManager: NSObject, ObservableObject {
                 totalBytes: row.totalBytes,
                 downloadedBytes: row.downloadedBytes,
                 state: DownloadState(rawValue: Int(row.state)) ?? .queued,
-                addedAtEpochMillis: row.addedAtEpochMillis
+                addedAtEpochMillis: row.addedAtEpochMillis,
+                hlsProgressFraction: hlsProgress[key]
             )
         }
     }
@@ -432,6 +511,73 @@ extension DownloadManager {
                 state: Int32(DownloadState.downloading.rawValue)
             )
         }
+    }
+
+    /// HLS progress tick. MainActor-only.
+    func handleHLSProgress(key: String, taskIdentifier: Int, fraction: Double) {
+        guard activeHLSTasks[key]?.taskIdentifier == taskIdentifier else { return }
+        let clamped = min(1, max(0, fraction))
+        hlsProgress[key] = clamped
+        if let idx = items.firstIndex(where: { $0.id == key }) {
+            items[idx].hlsProgressFraction = clamped
+            if items[idx].state != .downloading {
+                items[idx].state = .downloading
+            }
+        }
+    }
+
+    /// HLS task completion. MainActor-only.
+    func handleHLSCompletion(key: String, taskIdentifier: Int, location: URL?, error: Error?) {
+        guard activeHLSTasks[key]?.taskIdentifier == taskIdentifier else { return }
+        let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return }
+        activeHLSTasks[key] = nil
+        hlsProgress[key] = nil
+        lastProgressPersistTime[key] = nil
+        defer { startNextIfPossible() }
+        if let error {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                return
+            }
+            let count = refetchCounts[key] ?? 0
+            if count < maxRefetchAttempts {
+                refetchCounts[key] = count + 1
+                AppLogger.log("download hls failed v=\(parts[0]) q=\(parts[1]) error=\(nsError.domain)#\(nsError.code) attempt=\(count + 1); refetching")
+                refetchAndRequeue(key)
+            } else {
+                AppLogger.log("download hls failed v=\(parts[0]) q=\(parts[1]) error=\(nsError.domain)#\(nsError.code); giving up")
+                store?.updateState(
+                    videoCode: parts[0],
+                    quality: parts[1],
+                    state: Int32(DownloadState.failed.rawValue)
+                )
+                reloadItems()
+            }
+            return
+        }
+        guard let location, FileManager.default.fileExists(atPath: location.path) else {
+            AppLogger.log("download hls finished without location v=\(parts[0]) q=\(parts[1])")
+            store?.updateState(
+                videoCode: parts[0],
+                quality: parts[1],
+                state: Int32(DownloadState.failed.rawValue)
+            )
+            reloadItems()
+            return
+        }
+        DownloadFileStore.recordHLSAsset(location: location, videoCode: parts[0], quality: parts[1])
+        let size = DownloadFileStore.sizeOfItem(at: location)
+        AppLogger.log("download hls finished v=\(parts[0]) q=\(parts[1]) bytes=\(size)")
+        refetchCounts[key] = nil
+        store?.updateProgress(
+            videoCode: parts[0],
+            quality: parts[1],
+            downloadedBytes: size,
+            totalBytes: size,
+            state: Int32(DownloadState.finished.rawValue)
+        )
+        reloadItems()
     }
 
     /// Task completion. MainActor-only.

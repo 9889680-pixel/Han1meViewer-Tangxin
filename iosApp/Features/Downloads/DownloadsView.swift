@@ -149,7 +149,10 @@ private struct DownloadRow: View {
         case .finished:    statusAndQuality = String(localized: "已完成 · \(item.quality)")
         case .failed:      statusAndQuality = String(localized: "下载失败，点击重试 · \(item.quality)")
         }
-        return "\(statusAndQuality) · \(fileSizeText)"
+        if item.totalBytes > 0 {
+            return "\(statusAndQuality) · \(fileSizeText)"
+        }
+        return statusAndQuality
     }
 
     private var fileSizeText: String {

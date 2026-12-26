@@ -140,26 +140,6 @@ final class VideoDetailViewModel: ObservableObject {
         showActionMessage(NSLocalizedString(key, comment: ""), kind: .success(systemImage: symbol))
     }
 
-    func toggleWatchLater(snapshot: VideoDetailScreenSnapshot) {
-        guard snapshot.currentUserId != nil else {
-            showActionMessage(String(localized: "video.action.login_required"))
-            return
-        }
-        runAction(id: "watchLater") {
-            let nextValue = !snapshot.isWatchLater
-            try await self.videoFeature.setMyListItem(
-                listCode: "save",
-                videoCode: snapshot.videoCode,
-                csrfToken: snapshot.csrfToken,
-                isSelected: nextValue
-            )
-            self.updateLoadedSnapshot { $0.updatingWatchLater(isSelected: nextValue) }
-            let key = nextValue ? "video.action.watch_later.added" : "video.action.watch_later.removed"
-            let symbol = nextValue ? "clock.fill" : "clock.badge.xmark.fill"
-            self.showActionMessage(NSLocalizedString(key, comment: ""), kind: .success(systemImage: symbol))
-        }
-    }
-
     func setMyListItem(snapshot: VideoDetailScreenSnapshot, item: VideoMyListRow, isSelected: Bool) {
         guard snapshot.currentUserId != nil else {
             showActionMessage(String(localized: "video.action.login_required"))

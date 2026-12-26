@@ -21,10 +21,15 @@ struct DownloadUIItem: Identifiable, Equatable {
     var downloadedBytes: Int64
     var state: DownloadState
     let addedAtEpochMillis: Int64
+    /// HLS (AVAssetDownloadTask) 下载进度 0...1；普通直链下载为 nil。
+    var hlsProgressFraction: Double? = nil
 
     var id: String { "\(videoCode)|\(quality)" }
 
     var progress: Double {
+        if let hlsProgressFraction {
+            return min(1, max(0, hlsProgressFraction))
+        }
         guard totalBytes > 0 else { return 0 }
         return min(1, Double(downloadedBytes) / Double(totalBytes))
     }
@@ -34,7 +39,10 @@ struct DownloadUIItem: Identifiable, Equatable {
     /// Resolve dynamically inside the current app sandbox so downloads remain
     /// playable even if iOS rotates the container UUID on app updates.
     var localFileURL: URL {
-        DownloadFileStore.videoURL(videoCode: videoCode, quality: quality)
+        if let hlsURL = DownloadFileStore.hlsAssetURL(videoCode: videoCode, quality: quality) {
+            return hlsURL
+        }
+        return DownloadFileStore.videoURL(videoCode: videoCode, quality: quality)
     }
 
     var localCoverURL: URL {

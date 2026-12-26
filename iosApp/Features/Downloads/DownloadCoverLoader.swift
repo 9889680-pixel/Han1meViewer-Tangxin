@@ -6,6 +6,19 @@ import Han1meShared
 enum DownloadRequestHeaders {
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
+    /// 糖心视频 CDN / m3u8 播放与分片请求头，与 KSPlayer 播放时保持一致。
+    static var mediaHeaders: [String: String] {
+        [
+            "User-Agent": userAgent,
+            "Referer": AppDomain.mediaReferer,
+        ]
+    }
+
+    static func applyMedia(to request: inout URLRequest) {
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(AppDomain.mediaReferer, forHTTPHeaderField: "Referer")
+    }
+
     static func apply(to request: inout URLRequest) {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(AppDomain.currentHomeURL, forHTTPHeaderField: "Referer")

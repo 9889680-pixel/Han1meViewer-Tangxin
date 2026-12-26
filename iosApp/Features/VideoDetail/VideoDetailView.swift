@@ -317,7 +317,6 @@ struct VideoDetailView: View {
                     isArtistActionRunning: viewModel.isActionRunning("artistSubscription"),
                     onToggleArtistSubscription: { viewModel.toggleArtistSubscription(snapshot: snapshot) },
                     onToggleFavorite: { viewModel.toggleFavorite(snapshot: snapshot) },
-                    onToggleWatchLater: { viewModel.toggleWatchLater(snapshot: snapshot) },
                     onSetMyListItem: { item, isSelected in
                         viewModel.setMyListItem(snapshot: snapshot, item: item, isSelected: isSelected)
                     },

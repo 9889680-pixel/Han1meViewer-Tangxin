@@ -18,7 +18,6 @@ struct VideoDetailScreenSnapshot {
     private(set) var isFav: Bool
     let csrfToken: String?
     let currentUserId: String?
-    private(set) var isWatchLater: Bool
     let originalComic: String?
     let playbackPositionMillis: Int64
     let tags: [String]
@@ -45,7 +44,6 @@ struct VideoDetailScreenSnapshot {
         isFav = snapshot.isFav
         csrfToken = snapshot.csrfToken
         currentUserId = snapshot.currentUserId
-        isWatchLater = snapshot.isWatchLater
         originalComic = snapshot.originalComic
         playbackPositionMillis = snapshot.playbackPositionMillis
         artist = Self.makeArtist(snapshot)
@@ -104,7 +102,6 @@ struct VideoDetailScreenSnapshot {
         self.isFav = false
         self.csrfToken = nil
         self.currentUserId = nil
-        self.isWatchLater = false
         self.originalComic = nil
         self.playbackPositionMillis = playbackPositionMillis
         self.tags = []
@@ -122,12 +119,6 @@ struct VideoDetailScreenSnapshot {
         if let favTimes {
             updated.favTimes = max(0, favTimes + (isFavorite ? 1 : -1))
         }
-        return updated
-    }
-
-    func updatingWatchLater(isSelected: Bool) -> VideoDetailScreenSnapshot {
-        var updated = self
-        updated.isWatchLater = isSelected
         return updated
     }
 
