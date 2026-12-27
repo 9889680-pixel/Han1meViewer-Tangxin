@@ -221,9 +221,10 @@ internal class TangxinApi(
     initialHosts: List<String> = TangxinConfig.apiHosts,
 ) {
     private var hosts: List<String> = initialHosts
+    private var lastSuccessHost: String? = null
 
-    /** 当前优先使用的线路域名 */
-    val primaryHost: String get() = hosts.first()
+    /** 当前优先使用的线路域名：最近一次请求成功的域名（相对播放地址也拼到它上面，避免拼到不可用线路） */
+    val primaryHost: String get() = lastSuccessHost ?: hosts.first()
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -263,7 +264,7 @@ internal class TangxinApi(
             else raw.removePrefix("https://").removePrefix("http://").trimEnd('/').lowercase()
         }.filter { it.isNotEmpty() }
         if (list.isEmpty()) return
-        hosts = (list + hosts).distinct()
+        hosts = (listOfNotNull(lastSuccessHost) + list + hosts).distinct()
         session.saveDomains(list)
     }
 
@@ -322,7 +323,9 @@ internal class TangxinApi(
                     continue
                 }
                 val raw = resp.body<ByteArray>()
-                return decryptResponse(raw, key)
+                val parsed = decryptResponse(raw, key)
+                lastSuccessHost = host
+                return parsed
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DomainException) {
