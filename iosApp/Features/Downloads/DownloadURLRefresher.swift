@@ -9,13 +9,18 @@ final class DownloadURLRefresher {
         self.videoFeature = videoFeature
     }
 
-    func freshURL(videoCode: String, quality: String) async throws -> String? {
+    func freshURL(videoCode: String, quality: String, failedURLs: Set<String> = []) async throws -> String? {
         guard let videoFeature else { return nil }
         let snapshot = try await videoFeature.loadVideo(videoCode: videoCode)
         let sources = (0..<Int(snapshot.playbackSourceCount())).compactMap {
             snapshot.playbackSourceAt(index: Int32($0))
         }
-        return sources.first(where: { $0.label == quality })?.url ?? sources.first?.url
+        // 当前线路下载失败后自动换到其它还没失败过的线路（与播放失败自动换线一致）
+        if let exact = sources.first(where: { $0.label == quality }),
+           !failedURLs.contains(exact.url) {
+            return exact.url
+        }
+        return sources.first(where: { !failedURLs.contains($0.url) })?.url
     }
 
     nonisolated static func isLinkExpiry(status: Int?, error: NSError) -> Bool {

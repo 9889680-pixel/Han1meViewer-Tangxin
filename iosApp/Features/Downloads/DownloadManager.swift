@@ -38,6 +38,8 @@ final class DownloadManager: NSObject, ObservableObject {
     /// fail→refetch→requeue→fail loop when a URL is permanently dead.
     private var refetchCounts: [String: Int] = [:]
     private let maxRefetchAttempts = 2
+    /// key(videoCode|quality) -> 已经下载失败过的线路 URL，用于自动换到其它线路
+    private var failedURLs: [String: Set<String>] = [:]
 
     /// Per-item timestamp of the last SQLite progress persist, keeping disk
     /// writes sparse (~0.5 Hz) while the in-memory `items` array updates
@@ -231,6 +233,7 @@ final class DownloadManager: NSObject, ObservableObject {
     func resume(_ item: DownloadUIItem) {
         itemGenerations[item.id, default: 0] += 1
         refetchCounts[item.id] = nil
+        failedURLs[item.id] = nil
         lastProgressPersistTime[item.id] = nil
         setState(item, .queued)
         startNextIfPossible()
@@ -419,18 +422,29 @@ final class DownloadManager: NSObject, ObservableObject {
         let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
         guard parts.count == 2 else { return }
         let (videoCode, quality) = (parts[0], parts[1])
+        let failingURL = store.find(videoCode: videoCode, quality: quality)?.remoteUrl
         Task {
             defer { startNextIfPossible() }
-            let freshURL = try? await urlRefresher.freshURL(videoCode: videoCode, quality: quality)
+            // 记录失败过的线路 URL：自动换到其它可用线路，全部失败才标失败
+            var failed = failedURLs[key] ?? []
+            if let failingURL, !failingURL.isEmpty { failed.insert(failingURL) }
+            failedURLs[key] = failed
+            let freshURL = try? await urlRefresher.freshURL(
+                videoCode: videoCode,
+                quality: quality,
+                failedURLs: failed
+            )
             // A pause, deletion or new transfer may have happened during the lookup.
             guard activeTasks[key] == nil,
                   activeHLSTasks[key] == nil,
                   store.find(videoCode: videoCode, quality: quality)?.state == Int32(DownloadState.downloading.rawValue)
             else { return }
             if let freshURL {
+                AppLogger.log("download url refresh v=\(videoCode) q=\(quality) failed=\(failed.count) -> switched")
                 store.updateRemoteUrl(videoCode: videoCode, quality: quality, remoteUrl: freshURL)
                 store.updateState(videoCode: videoCode, quality: quality, state: Int32(DownloadState.queued.rawValue))
             } else {
+                AppLogger.log("download url refresh v=\(videoCode) q=\(quality) no more sources")
                 store.updateState(videoCode: videoCode, quality: quality, state: Int32(DownloadState.failed.rawValue))
             }
             reloadItems()
@@ -570,6 +584,7 @@ extension DownloadManager {
         let size = DownloadFileStore.sizeOfItem(at: location)
         AppLogger.log("download hls finished v=\(parts[0]) q=\(parts[1]) bytes=\(size)")
         refetchCounts[key] = nil
+        failedURLs[key] = nil
         store?.updateProgress(
             videoCode: parts[0],
             quality: parts[1],
