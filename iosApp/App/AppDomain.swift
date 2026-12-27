@@ -6,18 +6,18 @@ enum AppDomain {
     static let preferenceKey = "domain_name"
     static let selectedBaseURLKey = "selectedBaseUrl"
 
-    /// 糖心Vlog 的 7 条接口线路（与原糖心 App「站点域名」一致）
+    /// 糖心Vlog 接口线路：txxkl7s60j.com 作为入口（其 system/info 会返回当前最新 domains，运行时会自动切换）
     static let options: [(host: String, url: String, suffix: LocalizedStringKey)] = [
-        ("api.0yhxyky2v099lb9.com", "https://api.0yhxyky2v099lb9.com", "默认线路"),
-        ("w5r.ogrj4sml9o.com", "https://w5r.ogrj4sml9o.com", "线路 2"),
-        ("voi.w9xntvyv4y.com", "https://voi.w9xntvyv4y.com", "线路 3"),
-        ("vtd.mjjvv8hckz.com", "https://vtd.mjjvv8hckz.com", "线路 4"),
-        ("2uo.37qq1vajex.com", "https://2uo.37qq1vajex.com", "线路 5"),
-        ("jnd.hkcch70le4.com", "https://jnd.hkcch70le4.com", "线路 6"),
-        ("k0f.55txli9922.com", "https://k0f.55txli9922.com", "线路 7"),
+        ("txxkl7s60j.com", "https://txxkl7s60j.com", "默认线路"),
+        ("5cvr3h.x91qr0.com", "https://5cvr3h.x91qr0.com", "线路 2"),
+        ("bm95qw.ulogbml.com", "https://bm95qw.ulogbml.com", "线路 3"),
+        ("7eza4j.ucdo215.com", "https://7eza4j.ucdo215.com", "线路 4"),
+        ("nd8x5a.snfh6q2a.com", "https://nd8x5a.snfh6q2a.com", "线路 5"),
+        ("r2sku9.u04pjge.com", "https://r2sku9.u04pjge.com", "线路 6"),
+        ("36vfyc.renzlt8l.com", "https://36vfyc.renzlt8l.com", "线路 7"),
     ]
 
-    static let defaultBaseURL = "https://api.0yhxyky2v099lb9.com"
+    static let defaultBaseURL = "https://txxkl7s60j.com"
 
     /// 糖心Vlog 官网
     static let officialSiteURL = "https://tx01.me"
@@ -41,7 +41,7 @@ enum AppDomain {
     }
 
     static var currentHost: String {
-        URLComponents(string: currentHomeURL)?.host?.lowercased() ?? "api.0yhxyky2v099lb9.com"
+        URLComponents(string: currentHomeURL)?.host?.lowercased() ?? "txxkl7s60j.com"
     }
 
     static func cookieDomain(_ cookieDomain: String, matches host: String) -> Bool {

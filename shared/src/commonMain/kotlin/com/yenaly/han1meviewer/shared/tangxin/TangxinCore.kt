@@ -33,8 +33,18 @@ import kotlin.random.Random
 
 /** 糖心Vlog App 接口常量（与验证可用的 TangxinPlayer 客户端一致） */
 internal object TangxinConfig {
-    /** 站点域名（线路），失败自动轮换 */
+    /** 入口域名：txxkl7s60j.com 同时提供 txapi；启动先走它拿 system/info 里的最新 domains */
+    const val BOOT_HOST = "txxkl7s60j.com"
+
+    /** 站点域名（线路），失败自动轮换；旧的 7 条留作最后兜底 */
     val apiHosts: List<String> = listOf(
+        BOOT_HOST,
+        "5cvr3h.x91qr0.com",
+        "bm95qw.ulogbml.com",
+        "7eza4j.ucdo215.com",
+        "nd8x5a.snfh6q2a.com",
+        "r2sku9.u04pjge.com",
+        "36vfyc.renzlt8l.com",
         "api.0yhxyky2v099lb9.com",
         "w5r.ogrj4sml9o.com",
         "voi.w9xntvyv4y.com",
@@ -67,11 +77,12 @@ internal object TangxinConfig {
     const val SPLASH_AES_KEY = "8992d27bceae2962"
     const val SPLASH_AES_IV = "62233532ac9029c6"
 
-    /** 把设置里选的站点域名放到轮换顺序最前面（其余线路仍作为备用） */
-    fun hostsWithPrimary(primary: String?): List<String> {
-        val p = primary?.trim()?.lowercase().orEmpty()
-        if (p.isEmpty() || p !in apiHosts) return apiHosts
-        return listOf(p) + apiHosts.filter { it != p }
+    /** 把设置里选的站点域名 / 上次 system/info 下发的最新域名放到轮换顺序最前面（其余线路仍作为备用） */
+    fun hostsWithPrimary(primary: String?, extra: List<String> = emptyList()): List<String> {
+        val p = primary?.trim()?.lowercase()?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/').orEmpty()
+        val base = (extra + apiHosts).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        if (p.isEmpty()) return base
+        return listOf(p) + base.filter { it != p }
     }
 }
 
@@ -183,8 +194,17 @@ internal class TangxinSession(
         return ""
     }
 
+    fun savedDomains(): List<String> =
+        storage?.getString(DOMAINS_KEY, "").orEmpty()
+            .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun saveDomains(domains: List<String>) {
+        if (domains.isNotEmpty()) storage?.putString(DOMAINS_KEY, domains.joinToString(","))
+    }
+
     private companion object {
         const val TOKEN_KEY = "tangxin_txvlog_token"
+        const val DOMAINS_KEY = "tangxin_domains"
     }
 }
 
@@ -197,8 +217,10 @@ internal class TangxinSession(
 internal class TangxinApi(
     private val session: TangxinSession,
     private val client: HttpClient,
-    private val hosts: List<String> = TangxinConfig.apiHosts,
+    initialHosts: List<String> = TangxinConfig.apiHosts,
 ) {
+    private var hosts: List<String> = initialHosts
+
     /** 当前优先使用的线路域名 */
     val primaryHost: String get() = hosts.first()
 
@@ -209,7 +231,10 @@ internal class TangxinApi(
         while (true) {
             val result = postOnce(path, data)
             val status = result["status"]?.let { (it as? JsonPrimitive)?.content } ?: ""
-            if (status == "y") return result
+            if (status == "y") {
+                if (path == "system/info") applyDynamicDomains(result)
+                return result
+            }
             val code = (result["errorCode"] as? JsonPrimitive)?.intOrNull
                 ?: (result["errorCode"] as? JsonPrimitive)?.content?.toIntOrNull()
                 ?: 0
@@ -225,6 +250,20 @@ internal class TangxinApi(
             if (code == 2002) throw DomainException(DomainError.Auth(message))
             throw DomainException(DomainError.Unknown(message))
         }
+    }
+
+    /** system/info 会下发当前可用的 domains：更新轮换顺序并持久化，避免写死的线路过期后连不上 */
+    private fun applyDynamicDomains(info: JsonObject) {
+        val data = info["data"] as? JsonObject ?: return
+        val arr = data["domains"] as? JsonArray ?: return
+        val list = arr.mapNotNull { el ->
+            val raw = (el as? JsonPrimitive)?.content?.trim().orEmpty()
+            if (raw.isEmpty()) null
+            else raw.removePrefix("https://").removePrefix("http://").trimEnd('/').lowercase()
+        }.filter { it.isNotEmpty() }
+        if (list.isEmpty()) return
+        hosts = (list + hosts).distinct()
+        session.saveDomains(list)
     }
 
     private suspend fun postOnce(path: String, data: JsonElement?): JsonObject {
@@ -326,5 +365,9 @@ internal class TangxinBackend(
         }
     }
     val session = TangxinSession(client, storage)
-    val api = TangxinApi(session, client, TangxinConfig.hostsWithPrimary(primaryHost))
+    val api = TangxinApi(
+        session,
+        client,
+        TangxinConfig.hostsWithPrimary(primaryHost, session.savedDomains()),
+    )
 }
