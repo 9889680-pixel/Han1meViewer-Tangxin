@@ -6,6 +6,7 @@ import com.yenaly.han1meviewer.shared.preferences.PreferencesStorage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -17,7 +18,11 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -136,28 +141,42 @@ internal class TangxinSession(
     val token: String get() = current
 
     suspend fun refresh(): String? = mutex.withLock {
-        for (base in TangxinConfig.splashHosts) {
-            try {
-                val fresh = fetchFromSplash(base)
-                if (fresh.isNotEmpty()) {
-                    current = fresh
-                    // 覆盖持久化保存，下次冷启动直接用新 token，不必再用旧内置 token 撞 2002
-                    storage?.putString(TOKEN_KEY, fresh)
-                    return fresh
+        // 所有 splash 线路并发请求，谁先返回有效 token 用谁；单个 IP 慢/不通不再拖住加载
+        val winner = coroutineScope {
+            val results = Channel<String>(Channel.UNLIMITED)
+            val jobs = TangxinConfig.splashHosts.map { base ->
+                launch {
+                    try {
+                        val fresh = fetchFromSplash(base)
+                        if (fresh.isNotEmpty()) results.trySend(fresh)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // 试下一条线路
             }
+            val first = withTimeoutOrNull(8000) { results.receive() }
+            jobs.forEach { it.cancel() }
+            results.close()
+            first
         }
-        null
+        if (winner != null) {
+            current = winner
+            // 覆盖持久化保存，下次冷启动直接用新 token，不必再用旧内置 token 撞 2002
+            storage?.putString(TOKEN_KEY, winner)
+        }
+        winner
     }
 
     private suspend fun fetchFromSplash(base: String): String {
         val time = txNowMillis()
         val uuid = txMd5Hex("/box/api/splash" + time + TangxinConfig.SPLASH_SALT)
         val resp = client.get(base + "box/api/splash") {
+            timeout {
+                requestTimeoutMillis = 6_000
+                connectTimeoutMillis = 4_000
+                socketTimeoutMillis = 6_000
+            }
             header("time", time.toString())
             header("uuid", uuid)
             header("token", "")
