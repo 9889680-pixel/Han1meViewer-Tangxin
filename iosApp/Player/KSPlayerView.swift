@@ -81,6 +81,10 @@ struct KSPlayerView: View {
     @State private var lastBoostEndTime: CFAbsoluteTime = 0
     @State private var reloadNonce = 0
     @State private var optionsCache = KSPlayerOptionsCache()
+    /// 播放失败后自动换线：记录已经试过且失败的线路，避免来回循环
+    @State private var failedSourceIDs: Set<String> = []
+    @State private var lastAutoSwitchAt: CFAbsoluteTime = 0
+    @State private var autoSwitchTask: Task<Void, Never>?
 
     // MARK: - Swipe gesture state
     @State private var dragState: KSPlayerDragKind = .none
@@ -272,6 +276,30 @@ struct KSPlayerView: View {
                 onPhysicalVolumeChanged: handlePhysicalVolumeChanged
             )
         )
+        .onReceive(statusObserver.$phase) { phase in
+            handlePhaseChange(phase)
+        }
+    }
+
+    /// 当前线路播放失败时，自动切到其它未失败过的线路；全部失败才显示错误
+    private func handlePhaseChange(_ phase: KSPlayerPresentationPhase) {
+        guard case .failed = phase else { return }
+        // 刚换过线时旧 player 的失败回调可能滞后到达，忽略这段时间内的失败
+        if CFAbsoluteTimeGetCurrent() - lastAutoSwitchAt < 1.5 { return }
+        guard snapshot.playbackSources.count > 1, let current = activeSource else { return }
+        failedSourceIDs.insert(current.id)
+        guard let next = snapshot.playbackSources.first(where: { $0.id != current.id && !failedSourceIDs.contains($0.id) }) else {
+            return
+        }
+        autoSwitchTask?.cancel()
+        autoSwitchTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            guard activeSource?.id == current.id else { return }
+            lastAutoSwitchAt = CFAbsoluteTimeGetCurrent()
+            AppLogger.log("quality auto switch after failure from=\(current.label) to=\(next.label)")
+            switchPlaybackSource(to: next, automatically: true, forceAutoPlay: true)
+        }
     }
 
     // MARK: - Playback coordination
@@ -448,6 +476,8 @@ struct KSPlayerView: View {
         doubleTapSeekHUDHideTask?.cancel()
         doubleTapSeekHUDHideTask = nil
         doubleTapSeekFeedback = nil
+        autoSwitchTask?.cancel()
+        autoSwitchTask = nil
         isSliderEditing = false
         ignoresCurrentSwipe = false
         loadingHUDController.cancel()
@@ -626,16 +656,20 @@ struct KSPlayerView: View {
         return primarySource()
     }
 
-    private func switchPlaybackSource(to source: VideoPlaybackSourceRow, automatically: Bool) {
+    private func switchPlaybackSource(to source: VideoPlaybackSourceRow, automatically: Bool, forceAutoPlay: Bool = false) {
         guard activeSource?.id != source.id else { return }
         let current = max(
             coordinator.playerLayer?.player.currentPlaybackTime ?? 0,
             sliderValue
         )
         playbackResumeSeconds = current
-        shouldAutoPlayCurrentSource = playbackState.isPlaying
+        shouldAutoPlayCurrentSource = forceAutoPlay || playbackState.isPlaying
         savedPlaybackRate = coordinator.playbackRate
         selectedSourceID = source.id
+        if !automatically {
+            // 用户手动换线/重试：重新给每条线路一次自动尝试的机会
+            failedSourceIDs.removeAll()
+        }
         playbackState.beginMediaTransition()
         statusObserver.resetForNewMedia()
         statusObserver.setPlaybackRequested(shouldAutoPlayCurrentSource ?? false)
@@ -652,6 +686,8 @@ struct KSPlayerView: View {
 
     private func retryPlayback() {
         guard let source = activeSource, let url = URL(string: source.url) else { return }
+        failedSourceIDs.removeAll()
+        autoSwitchTask?.cancel()
         let current = max(coordinator.playerLayer?.player.currentPlaybackTime ?? 0, sliderValue)
         playbackResumeSeconds = current
         shouldAutoPlayCurrentSource = true

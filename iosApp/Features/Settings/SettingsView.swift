@@ -249,11 +249,6 @@ struct SettingsView: View {
     private var appInfoSection: some View {
         Section("应用") {
             SettingsInfoRow(title: "版本", value: appVersion)
-            if let repositoryURL = URL(string: "https://github.com/9889680-pixel/Han1meViewer-Tangxin") {
-                Link(destination: repositoryURL) {
-                    SettingsNavigationRow(title: "项目仓库", systemImage: "chevron.left.forwardslash.chevron.right")
-                }
-            }
             if let siteURL = URL(string: AppDomain.officialSiteURL) {
                 Link(destination: siteURL) {
                     SettingsNavigationRow(title: "打开网站", systemImage: "safari")
