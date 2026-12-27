@@ -65,13 +65,13 @@ internal object TangxinConfig {
     /** 内置 token（box splash 取到的 txvlog token），打开即可用 */
     const val BAKED_TOKEN = "U_c39087751e799e67077ebd11f17040af_87185097"
 
-    /** splash 取 token 的线路 */
+    /** token 云端中转（Netlify 函数）：不直接从 box splash 源站拉取，源站地址只在云端函数里 */
+    const val RELAY_HOST = "profound-pothos-f8c55d.netlify.app"
+    const val RELAY_KEY = "e1d6b891a2b8a442fec3ca734301f57e"
+
+    /** splash 取 token 的线路（只走云端中转） */
     val splashHosts: List<String> = listOf(
-        "http://38.46.10.6:6868/",
-        "http://122.10.20.249:6868/",
-        "http://168.76.70.26:6868/",
-        "http://198.44.248.101:6868/",
-        "http://202.95.22.200:6868/",
+        "https://$RELAY_HOST/",
     )
     const val SPLASH_SALT = "1f2b2cd0f9503f960c2ad3f0194b4175"
     const val SPLASH_AES_KEY = "8992d27bceae2962"
@@ -161,7 +161,8 @@ internal class TangxinSession(
             header("time", time.toString())
             header("uuid", uuid)
             header("token", "")
-            header(HttpHeaders.UserAgent, "okhttp/4.9.3")
+            header("x-relay-key", TangxinConfig.RELAY_KEY)
+            header(HttpHeaders.UserAgent, TangxinConfig.DART_UA)
         }
         if (!resp.status.isSuccess()) {
             throw DomainException(DomainError.Network("splash HTTP " + resp.status.value, resp.status.value))
