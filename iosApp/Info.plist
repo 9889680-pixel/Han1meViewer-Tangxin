@@ -22,11 +22,9 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>NSAppTransportSecurity</key>
     <dict>
+        <!-- 只保留 NSAllowsArbitraryLoads：一旦同时出现 NSAllowsLocalNetworking / NSAllowsArbitraryLoadsInMedia，
+             iOS 会忽略 NSAllowsArbitraryLoads，导致 http://IP:6868 的 box splash 取 token 被 ATS 拦截。 -->
         <key>NSAllowsArbitraryLoads</key>
-        <true/>
-        <key>NSAllowsArbitraryLoadsInMedia</key>
-        <true/>
-        <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
     <key>CFBundleURLTypes</key>

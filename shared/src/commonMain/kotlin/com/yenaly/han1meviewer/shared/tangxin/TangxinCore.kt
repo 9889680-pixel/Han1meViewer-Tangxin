@@ -2,6 +2,7 @@ package com.yenaly.han1meviewer.shared.tangxin
 
 import com.yenaly.han1meviewer.shared.model.DomainError
 import com.yenaly.han1meviewer.shared.model.DomainException
+import com.yenaly.han1meviewer.shared.preferences.PreferencesStorage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -112,9 +113,14 @@ internal fun txUuid(): String {
 /**
  * 糖心 token 管理：内置一个 token，失效（接口 2002 未登录）时自动从 box splash 重新获取。
  */
-internal class TangxinSession(private val client: HttpClient) {
+internal class TangxinSession(
+    private val client: HttpClient,
+    private val storage: PreferencesStorage? = null,
+) {
     private val mutex = Mutex()
-    private var current: String = TangxinConfig.BAKED_TOKEN
+    // 优先用上次刷新后持久化的 token；没有或为空时回退到内置 token
+    private var current: String = storage?.getString(TOKEN_KEY, "").orEmpty().takeIf { it.isNotBlank() }
+        ?: TangxinConfig.BAKED_TOKEN
 
     val token: String get() = current
 
@@ -124,6 +130,8 @@ internal class TangxinSession(private val client: HttpClient) {
                 val fresh = fetchFromSplash(base)
                 if (fresh.isNotEmpty()) {
                     current = fresh
+                    // 覆盖持久化保存，下次冷启动直接用新 token，不必再用旧内置 token 撞 2002
+                    storage?.putString(TOKEN_KEY, fresh)
                     return fresh
                 }
             } catch (e: CancellationException) {
@@ -173,6 +181,10 @@ internal class TangxinSession(private val client: HttpClient) {
             if (name.contains("txvlog") && tok.isNotBlank()) return tok.trim()
         }
         return ""
+    }
+
+    private companion object {
+        const val TOKEN_KEY = "tangxin_txvlog_token"
     }
 }
 
@@ -302,7 +314,10 @@ internal class TangxinApi(
 }
 
 /** 创建糖心后端统一使用的 Ktor 客户端 + 会话 + 接口 */
-internal class TangxinBackend(primaryHost: String? = null) {
+internal class TangxinBackend(
+    primaryHost: String? = null,
+    storage: PreferencesStorage? = null,
+) {
     val client: HttpClient = HttpClient {
         install(HttpTimeout) {
             requestTimeoutMillis = 25_000
@@ -310,6 +325,6 @@ internal class TangxinBackend(primaryHost: String? = null) {
             socketTimeoutMillis = 25_000
         }
     }
-    val session = TangxinSession(client)
+    val session = TangxinSession(client, storage)
     val api = TangxinApi(session, client, TangxinConfig.hostsWithPrimary(primaryHost))
 }
